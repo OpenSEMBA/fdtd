@@ -72,18 +72,33 @@ integer function test_system_memory_probe() bind(C, name="test_system_memory_pro
     use systemMemory_m
     implicit none
 
-    type(system_memory_t) :: status_memory
+    type(system_memory_t) :: memory_status
 
     status = 0
-    call read_system_memory(status_memory)
-    if (status_memory%totalKnown) then
-        if (status_memory%totalBytes <= 0_8) status = 1
+    ! The probe reads the operating-system view of this process, so it does
+    ! not depend on a solver or on any previously defined simulation state.
+    call read_system_memory(memory_status)
+#if defined(__linux__) || defined(_WIN32)
+    if (.not. memory_status%totalKnown) status = 1
+    if (.not. memory_status%availableKnown) status = 1
+    if (.not. memory_status%residentKnown) status = 1
+    if (.not. memory_status%virtualKnown) status = 1
+#endif
+    if (memory_status%totalKnown) then
+        if (memory_status%totalBytes <= 0_8) status = 1
     end if
-    if (status_memory%availableKnown) then
-        if (status_memory%availableBytes < 0_8) status = 1
-        if (status_memory%totalKnown .and. status_memory%availableBytes > status_memory%totalBytes) status = 1
+    if (memory_status%availableKnown) then
+        if (memory_status%availableBytes < 0_8) status = 1
+        if (memory_status%totalKnown .and. memory_status%availableBytes > memory_status%totalBytes) status = 1
     end if
-    if (status_memory%residentKnown .and. status_memory%residentBytes <= 0_8) status = 1
+    if (memory_status%residentKnown) then
+        if (memory_status%residentBytes <= 0_8) status = 1
+        if (memory_status%totalKnown .and. memory_status%residentBytes > memory_status%totalBytes) status = 1
+        if (memory_status%virtualKnown .and. memory_status%residentBytes > memory_status%virtualBytes) status = 1
+    end if
+#if defined(__linux__) || defined(_WIN32)
+    if (trim(system_host_name()) == 'unknown') status = 1
+#endif
     if (status /= 0) print *, 'test_system_memory_probe FAILED'
 end function test_system_memory_probe
 
@@ -233,28 +248,68 @@ end function test_holland_wire_estimate
 
 integer function test_conformal_estimate() bind(C, name="test_conformal_estimate") result(status)
     use FDETYPES_m
+    use conformal_types_m, only: map_key_t
     use conformal_timestepping_m, only: estimate_conformal_memory
     implicit none
 
     type(SGGFDTDINFO_t) :: sgg
-    integer(kind=8) :: bytes
+    type(face_t) :: faceTemplate
+    type(edge_t) :: edgeTemplate
+    type(map_key_t) :: keyTemplate
+    integer(kind=8) :: bytes, expected
+    integer(kind=8) :: faceBytes, edgeBytes, keyBytes, realBytes
 
     status = 0
-    sgg%NumMedia = 1
-    allocate(sgg%Med(0:1))
+    faceBytes = int(storage_size(faceTemplate)/8, 8)
+    edgeBytes = int(storage_size(edgeTemplate)/8, 8)
+    keyBytes = int(storage_size(keyTemplate)/8, 8)
+    realBytes = int(storage_size(1.0_RKIND)/8, 8)
+
+    sgg%NumMedia = 3
+    allocate(sgg%Med(0:3))
+    sgg%Med%Is%ConformalPEC = .false.
+    sgg%Med%Is%Surface = .false.
+    sgg%Med%Is%PML = .false.
+
+    ! Media 1: conformal surface with 2 faces (2 contour edges in total) and 2 edges.
     sgg%Med(1)%Is%ConformalPEC = .true.
     sgg%Med(1)%Is%Surface = .true.
-    sgg%Med(1)%Is%PML = .false.
-    allocate(sgg%Med(1)%ConformalFace(1))
-    allocate(sgg%Med(1)%ConformalFace(1)%contour_inside_edges(0))
-    allocate(sgg%Med(1)%ConformalEdge(1))
+    allocate(sgg%Med(1)%ConformalFace(2))
+    allocate(sgg%Med(1)%ConformalFace(1)%contour_inside_edges(2))
+    allocate(sgg%Med(1)%ConformalFace(2)%contour_inside_edges(0))
+    allocate(sgg%Med(1)%ConformalEdge(2))
+
+    ! Media 2: conformal PML. Its arrays must not be counted.
+    sgg%Med(2)%Is%ConformalPEC = .true.
+    sgg%Med(2)%Is%Surface = .true.
+    sgg%Med(2)%Is%PML = .true.
+    allocate(sgg%Med(2)%ConformalFace(4))
+    allocate(sgg%Med(2)%ConformalEdge(8))
+
+    ! Media 3: conformal surface with 1 face (4 contour edges) and 3 edges.
+    sgg%Med(3)%Is%ConformalPEC = .true.
+    sgg%Med(3)%Is%Surface = .true.
+    allocate(sgg%Med(3)%ConformalFace(1))
+    allocate(sgg%Med(3)%ConformalFace(1)%contour_inside_edges(4))
+    allocate(sgg%Med(3)%ConformalEdge(3))
 
     call estimate_conformal_memory(sgg, bytes)
-    if (bytes <= 0_8) status = 1
 
-    deallocate(sgg%Med(1)%ConformalFace(1)%contour_inside_edges)
-    deallocate(sgg%Med(1)%ConformalFace)
-    deallocate(sgg%Med(1)%ConformalEdge)
+    ! 3 faces, 5 edges and 6 contour edges are counted; the PML media is ignored.
+    expected = 3_8*faceBytes + (5_8 + 6_8 + 4_8*3_8)*edgeBytes + &
+               realBytes*(6_8*3_8 + 6_8*5_8 + 24_8*3_8) + &
+               (3_8 + 5_8 + 4_8*3_8)*(keyBytes + 256_8)
+    if (bytes /= expected) then
+        print *, 'test_conformal_estimate FAILED: got', bytes, 'expected', expected
+        status = 1
+    end if
+
+    deallocate(sgg%Med(1)%ConformalFace(1)%contour_inside_edges, &
+               sgg%Med(1)%ConformalFace(2)%contour_inside_edges)
+    deallocate(sgg%Med(1)%ConformalFace, sgg%Med(1)%ConformalEdge)
+    deallocate(sgg%Med(2)%ConformalFace, sgg%Med(2)%ConformalEdge)
+    deallocate(sgg%Med(3)%ConformalFace(1)%contour_inside_edges)
+    deallocate(sgg%Med(3)%ConformalFace, sgg%Med(3)%ConformalEdge)
     deallocate(sgg%Med)
     if (status /= 0) print *, 'test_conformal_estimate FAILED'
 end function test_conformal_estimate
