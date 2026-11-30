@@ -14,6 +14,10 @@ module systemMemory_m
       integer(kind=8) :: totalBytes = 0_8
       integer(kind=8) :: availableBytes = 0_8
       integer(kind=8) :: residentBytes = 0_8
+      ! Size of the virtual address space on Linux (VmSize). On Windows it is
+      ! the committed private memory (PagefileUsage), i.e. the quantity that a
+      ! Job Object process memory limit constrains. It can be smaller than
+      ! residentBytes there because the working set also counts shared DLL pages.
       integer(kind=8) :: virtualBytes = 0_8
       integer(kind=8) :: processLimitBytes = 0_8
       logical :: totalKnown = .false.

@@ -21,7 +21,8 @@ arrays:
 | probes | `output_m` | at the start of `init_outputs` |
 | HDF5/transient output work | `output_m` | pre-output and before time stepping |
 
-Each checkpoint uses the resident memory already in use plus only the pending
+Each checkpoint uses the memory already in use by the process (the virtual
+size on Linux, the committed private memory on Windows) plus only the pending
 allocation for that group, so groups are not counted twice.  The media and tag
 matrices are moved into the solver at construction time, so they are not
 counted as an additional copy.
@@ -36,8 +37,11 @@ On Linux the probe reads:
 - `VmRSS` and `VmSize` from `/proc/self/status`.
 
 On Windows it uses `GlobalMemoryStatusEx`, process memory counters and, when
-present, the process memory limit of a Job Object.  If a platform cannot report
-available memory, the check is skipped with a warning instead of aborting.
+present, the process memory limit of a Job Object.  The process value used for
+the headroom is the committed private memory (`PagefileUsage`), which is what
+the Job Object limit constrains; the working set can be larger because it also
+counts shared DLL pages.  If a platform cannot report available memory, the
+check is skipped with a warning instead of aborting.
 
 In MPI runs, ranks are grouped by node with `MPI_Comm_split_type`.  The node
 headroom is divided equally among the local ranks; the check therefore

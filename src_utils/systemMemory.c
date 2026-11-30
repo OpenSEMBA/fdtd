@@ -278,6 +278,10 @@ int64_t fdtd_process_resident_bytes(void)
   return (int64_t)counters.WorkingSetSize;
 }
 
+/* Windows reports the private commit charge rather than the size of the
+ * virtual address space.  This is the quantity constrained by a Job Object's
+ * JOB_OBJECT_LIMIT_PROCESS_MEMORY, and it can be smaller than the working set
+ * because the working set also counts shared DLL pages. */
 int64_t fdtd_process_virtual_bytes(void)
 {
   PROCESS_MEMORY_COUNTERS counters;

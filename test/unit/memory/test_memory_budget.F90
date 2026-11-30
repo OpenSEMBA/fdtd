@@ -79,27 +79,72 @@ integer function test_system_memory_probe() bind(C, name="test_system_memory_pro
     ! not depend on a solver or on any previously defined simulation state.
     call read_system_memory(memory_status)
 #if defined(__linux__) || defined(_WIN32)
-    if (.not. memory_status%totalKnown) status = 1
-    if (.not. memory_status%availableKnown) status = 1
-    if (.not. memory_status%residentKnown) status = 1
-    if (.not. memory_status%virtualKnown) status = 1
+    call require(memory_status%totalKnown, 'total memory was not reported')
+    call require(memory_status%availableKnown, 'available memory was not reported')
+    call require(memory_status%residentKnown, 'resident memory was not reported')
+    call require(memory_status%virtualKnown, 'virtual memory was not reported')
 #endif
     if (memory_status%totalKnown) then
-        if (memory_status%totalBytes <= 0_8) status = 1
+        call require_relation(memory_status%totalBytes > 0_8, &
+                              'total memory must be positive', memory_status%totalBytes, 0_8)
     end if
     if (memory_status%availableKnown) then
-        if (memory_status%availableBytes < 0_8) status = 1
-        if (memory_status%totalKnown .and. memory_status%availableBytes > memory_status%totalBytes) status = 1
+        call require_relation(memory_status%availableBytes >= 0_8, &
+                              'available memory must not be negative', memory_status%availableBytes, 0_8)
+        if (memory_status%totalKnown) then
+            call require_relation(memory_status%availableBytes <= memory_status%totalBytes, &
+                                  'available memory exceeds total memory', &
+                                  memory_status%availableBytes, memory_status%totalBytes)
+        end if
     end if
     if (memory_status%residentKnown) then
-        if (memory_status%residentBytes <= 0_8) status = 1
-        if (memory_status%totalKnown .and. memory_status%residentBytes > memory_status%totalBytes) status = 1
-        if (memory_status%virtualKnown .and. memory_status%residentBytes > memory_status%virtualBytes) status = 1
+        call require_relation(memory_status%residentBytes > 0_8, &
+                              'resident memory must be positive', memory_status%residentBytes, 0_8)
+        if (memory_status%totalKnown) then
+            call require_relation(memory_status%residentBytes <= memory_status%totalBytes, &
+                                  'resident memory exceeds total memory', &
+                                  memory_status%residentBytes, memory_status%totalBytes)
+        end if
     end if
+    if (memory_status%virtualKnown) then
+        call require_relation(memory_status%virtualBytes > 0_8, &
+                              'virtual memory must be positive', memory_status%virtualBytes, 0_8)
+    end if
+    ! residentBytes <= virtualBytes only holds when virtualBytes is the size of
+    ! the virtual address space, as VmSize is on Linux. On Windows virtualBytes
+    ! is the committed private memory (PagefileUsage), which can be smaller than
+    ! the working set because the latter also counts shared DLL pages.
+#if defined(__linux__)
+    if (memory_status%residentKnown .and. memory_status%virtualKnown) then
+        call require_relation(memory_status%residentBytes <= memory_status%virtualBytes, &
+                              'resident memory exceeds virtual memory', &
+                              memory_status%residentBytes, memory_status%virtualBytes)
+    end if
+#endif
 #if defined(__linux__) || defined(_WIN32)
-    if (trim(system_host_name()) == 'unknown') status = 1
+    call require(trim(system_host_name()) /= 'unknown', 'host name was not reported')
 #endif
     if (status /= 0) print *, 'test_system_memory_probe FAILED'
+
+contains
+
+    subroutine require(condition, label)
+        logical, intent(in) :: condition
+        character(len=*), intent(in) :: label
+        if (condition) return
+        print *, '  ', trim(label)
+        status = 1
+    end subroutine require
+
+    subroutine require_relation(condition, label, actual, expected)
+        logical, intent(in) :: condition
+        character(len=*), intent(in) :: label
+        integer(kind=8), intent(in) :: actual, expected
+        if (condition) return
+        print *, '  ', trim(label), ' (values: ', actual, ', ', expected, ')'
+        status = 1
+    end subroutine require_relation
+
 end function test_system_memory_probe
 
 integer function test_memory_failure_message() bind(C, name="test_memory_failure_message") result(status)
