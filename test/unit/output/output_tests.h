@@ -27,6 +27,7 @@ extern "C" int test_output_binary_native_precision();
 
 // Probe lifecycle behaviour.
 extern "C" int test_init_point_probe();
+extern "C" int test_output_names_derotate_mpidir();
 extern "C" int test_init_point_probe_with_incident();
 extern "C" int test_estimate_point_probe_memory();
 extern "C" int test_line_probe_integral();
@@ -93,6 +94,8 @@ TEST(output, test_keep_previous_run_files) { EXPECT_EQ(0, test_keep_previous_run
 TEST(output, test_binary_native_precision) { EXPECT_EQ(0, test_output_binary_native_precision()); }
 // Registers a point probe and its declared output paths.
 TEST(output, test_initialize_point_probe) { EXPECT_EQ(0, test_init_point_probe()); }
+// Writes probe names in the original axes after an -mpidir rotation.
+TEST(output, test_output_names_derotate_mpidir) { EXPECT_EQ(0, test_output_names_derotate_mpidir()); }
 // Declares the incident field alongside point-probe time samples.
 TEST(output, test_initialize_point_probe_with_incident) { EXPECT_EQ(0, test_init_point_probe_with_incident()); }
 // Estimates point-probe memory as one flush window of time samples.

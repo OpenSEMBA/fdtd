@@ -2204,3 +2204,88 @@ integer function test_flush_cadence_from_counts() bind(c) result(err)
    err = err + assert_integer_equal(smallSteps, SMALL_PROBE_BUFFER_SIZE, 'Mixed run: wrong small cadence')
    err = err + assert_integer_equal(regularSteps, OUTPUT_TIME_BUFFER_SIZE, 'Mixed run: wrong regular cadence')
 end function
+
+integer function test_output_names_derotate_mpidir() bind(c) result(err)
+   ! Verifies output names undo the -mpidir rotation in every build, MPI or serial.
+   use FDETYPES_m
+   use fdetypes_tools_m
+   use output_m
+   use outputTypes_m
+   use outputUtils_m
+   use testOutputUtils_m
+   use sggMethods_m
+   use assertionTools_m
+   use directoryUtils_m
+   implicit none
+
+   character(len=*), parameter :: TEST_FOLDER = 'testing folder'
+   character(len=*), parameter :: TEST_NAME = 'derotateMpidirTest'
+
+   character(len=BUFSIZE) :: testPath, nInput, expectedProbePath
+   type(SGGFDTDINFO_t)              :: sgg
+   type(sim_control_t)            :: control
+   type(bounds_t)                 :: bounds
+   type(media_matrices_t)         :: media
+   type(limit_t), allocatable     :: sinpml(:)
+   type(XYZlimit_t)               :: sweep(6)
+   type(Obses_t)                  :: probe
+   type(solver_output_t), pointer :: outputs(:)
+   type(MediaData_t), allocatable, target :: materials(:)
+   type(MediaData_t), pointer     :: materialsPtr(:)
+   type(taglist_t)                :: tagNumbers
+   type(cell_coordinate_t)        :: lower, upper
+
+   real(kind=RKIND_TIME), pointer :: timeArray(:)
+   real(kind=RKIND_TIME)          :: dt = 0.1_RKIND_TIME
+   integer(kind=SINGLE)             :: nSteps = 100_SINGLE
+   logical :: outputRequested
+   logical :: hasWires = .false.
+   integer :: ios
+
+   err = 0
+
+   ! Rotated coordinates (x', y', z') are written back in the original axis order.
+   lower = new_cell_coordinate(1, 2, 3)
+   upper = new_cell_coordinate(4, 5, 6)
+   err = err + assert_string_equal(get_coordinates_extension(lower, 3_SINGLE), '1_2_3', 'mpidir=3 point coords')
+   err = err + assert_string_equal(get_coordinates_extension(lower, 2_SINGLE), '2_3_1', 'mpidir=2 point coords')
+   err = err + assert_string_equal(get_coordinates_extension(lower, 1_SINGLE), '3_1_2', 'mpidir=1 point coords')
+   err = err + assert_string_equal(get_coordinates_extension(lower, upper, 2_SINGLE), '2_3_1__5_6_4', &
+                                   'mpidir=2 bounds coords')
+   err = err + assert_string_equal(get_coordinates_extension(lower, upper, 1_SINGLE), '3_1_2__6_4_5', &
+                                   'mpidir=1 bounds coords')
+
+   ! Rotated field components are written with their original axis.
+   err = err + assert_string_equal(get_prefix_extension(IEX, 3_SINGLE), 'Ex', 'mpidir=3 component')
+   err = err + assert_string_equal(get_prefix_extension(IEX, 2_SINGLE), 'Ez', 'mpidir=2 component')
+   err = err + assert_string_equal(get_prefix_extension(IEX, 1_SINGLE), 'Ey', 'mpidir=1 component')
+   err = err + assert_string_equal(get_prefix_extension(IHZ, 2_SINGLE), 'Hy', 'mpidir=2 magnetic component')
+
+   ! A point probe created through init_outputs carries the derotated name.
+   testPath = join_path(get_temp_folder(), TEST_FOLDER)
+   nInput = join_path(testPath, TEST_NAME)
+
+   call sgg_init(sgg)
+   call init_time_array(timeArray, nSteps, dt)
+   call sggSetTime(sgg, timeArray)
+   call sgg_set_dt(sgg, dt)
+   call init_simulation_material_list(materials)
+   materialsPtr => materials
+   call sgg_set_Med(sgg, materialsPtr)
+   sweep = create_xyz_limit_array(0, 0, 0, 6, 6, 6)
+   call sgg_set_Sweep(sgg, sweep)
+   probe = create_point_probe_observation(1, 2, 3)
+   call sgg_add_observation(sgg, probe)
+
+   control = create_control_flags(mpidir=2, nInputRoot=trim(nInput), wiresflavor='holland')
+   call init_outputs(sgg, media, sinpml, tagNumbers, bounds, control, outputRequested, hasWires)
+   outputs => GetOutputs()
+
+   expectedProbePath = trim(nInput)//WORDSEPARATION//'pointProbe_Ez_2_3_1'
+   err = err + assert_true(outputRequested, 'Valid probes not found')
+   err = err + assert_string_equal(outputs(1)%pointProbe%path, expectedProbePath, 'mpidir=2 probe path')
+
+   call close_outputs()
+   call remove_folder(testPath, ios)
+   deallocate (sgg%Observation, outputs)
+end function test_output_names_derotate_mpidir
