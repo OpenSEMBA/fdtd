@@ -147,7 +147,6 @@ contains
       write (charj, '(i7)') coordinates%y
       write (chark, '(i7)') coordinates%z
 
-#if CompileWithMPI
       if (mpidir == 3) then
          ext = trim(adjustl(chari))//'_'//trim(adjustl(charj))//'_'//trim(adjustl(chark))
       else if (mpidir == 2) then
@@ -157,9 +156,6 @@ contains
       else
          call log_msg(LOG_FATAL, 'OUTPUT', 'Buggy error in mpidir. ')
       end if
-#else
-      ext = trim(adjustl(chari))//'_'//trim(adjustl(charj))//'_'//trim(adjustl(chark))
-#endif
 
       return
    end function get_probe_coords_extension
@@ -178,7 +174,6 @@ contains
       write (charj2, '(i7)') upperCoordinates%y
       write (chark2, '(i7)') upperCoordinates%z
 
-#if CompileWithMPI
       if (mpidir == 3) then
          ext = trim(adjustl(chari))//'_'//trim(adjustl(charj))//'_'//trim(adjustl(chark))//'__'// &
                trim(adjustl(chari2))//'_'//trim(adjustl(charj2))//'_'//trim(adjustl(chark2))
@@ -191,10 +186,6 @@ contains
       else
          call log_msg(LOG_FATAL, 'OUTPUT', 'Buggy error in mpidir. ')
       end if
-#else
-      ext = trim(adjustl(chari))//'_'//trim(adjustl(charj))//'_'//trim(adjustl(chark))//'__'// &
-            trim(adjustl(chari2))//'_'//trim(adjustl(charj2))//'_'//trim(adjustl(chark2))
-#endif
 
       return
    end function get_probe_bounds_coords_extension
@@ -203,11 +194,7 @@ contains
       integer(kind=SINGLE), intent(in)  ::  field, mpidir
       character(len=BUFSIZE)  ::  prefixExtension
 
-#if CompileWithMPI
       prefixExtension = get_rotated_prefix(field, mpidir)
-#else
-      prefixExtension = prefix(field)
-#endif
    end function get_prefix_extension
 
    function get_rotated_prefix(field, mpidir) result(prefixExtension)
