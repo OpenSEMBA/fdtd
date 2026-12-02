@@ -2111,8 +2111,8 @@ contains
       call this%advanceNodalE()
 
 #ifdef CompileWithMPI
+      ! No global barrier: the halo exchange only involves neighbours and waits on its own requests.
       if (this%control%num_procs>1) then
-         call barrier_timed(SUBCOMM_MPI)
          call FlushMPI_E_Cray
       end if
 #endif
@@ -2148,8 +2148,8 @@ contains
       !I moved it here on 16/10/2012 because the farfield needs to have the correct magnetic fields
       !and I suspect the current Block too, going by the following comment
       !I include an initial flush before entering the loop so that resuming is correct
+      ! No global barrier: the halo exchange only involves neighbours and waits on its own requests.
       if (this%control%num_procs>1) then
-         call barrier_timed(SUBCOMM_MPI)
          call FlushMPI_H_Cray
       end if
       if ((trim(adjustl(this%control%wiresflavor))=='holland') .or. &
