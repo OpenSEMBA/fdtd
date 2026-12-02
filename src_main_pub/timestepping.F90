@@ -1864,7 +1864,7 @@ contains
 
       type(fields_reference_t) :: fieldReference
 
-      logical :: call_timing, l_aux, flushFF
+      logical :: call_timing, flushFF
       integer :: i
       real(kind=rkind) :: pscale_alpha
       character(len=bufsize) :: dubuf
@@ -1914,16 +1914,13 @@ contains
          call this%step()
          call updateAndFlush()
 
+         ! n and n_info are identical on every rank (n_info is set through a global
+         ! reduction inside Timing), so no reduction or barrier is needed here.
          if(this%n >= this%n_info) then
              call_timing=.true.
          else
              call_timing=.false.
          end if
-#ifdef CompileWithMPI
-         l_aux=call_timing
-         call MPI_AllReduce(l_aux, call_timing, 1_4, MPI_LOGICAL, MPI_LOR, MPI_COMM_WORLD, ierr)
-         call MPI_Barrier(MPI_COMM_WORLD,ierr) !050619 included to address stochastic stopflushing problems
-#endif
          
           if (call_timing) then
              call Timing(this%sgg, this%bounds, this%n, this%n_info, this%control%layoutnumber, &
