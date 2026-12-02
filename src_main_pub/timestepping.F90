@@ -105,6 +105,7 @@ module Solver_m
       type(EpsMuTimeScale_input_parameters_t) :: EpsMuTimeScale_input_parameters
 
       logical :: parar, everflushed = .false., still_planewave_time
+      logical :: anyObservation = .false. ! true if any rank has observations
 #ifdef CompileWithMTLN
       logical :: mtlnObservationInitialized = .false.
 #endif
@@ -468,7 +469,6 @@ module Solver_m
       
       character(len=bufsize) :: dubuf
       logical :: attinformado = .false.
-      logical :: anyObservation
       integer(kind=4) :: counts(0:MTLN_PROBE_ID)
       integer :: smallFlushSteps, regularFlushSteps
       type(memory_estimate_t) :: memoryEstimate
@@ -677,12 +677,12 @@ module Solver_m
       write(dubuf,*) 'Init Timing...';  call print11(this%control%layoutnumber,dubuf)
       ! Collective on all ranks: thereAre%Observation is rank-local.
       call report_outputs_memory(this%control%layoutnumber, counts)
-      anyObservation = this%thereAre%Observation
+      this%anyObservation = this%thereAre%Observation
 #ifdef CompileWithMPI
-      call MPI_AllReduce(this%thereAre%Observation, anyObservation, 1_4, MPI_LOGICAL, MPI_LOR, SUBCOMM_MPI, ierr)
+      call MPI_AllReduce(this%thereAre%Observation, this%anyObservation, 1_4, MPI_LOGICAL, MPI_LOR, SUBCOMM_MPI, ierr)
 #endif
       call flush_cadence_from_counts(counts, smallFlushSteps, regularFlushSteps)
-      call InitTiming(this%sgg, this%control, this%initialtimestep, anyObservation, smallFlushSteps, regularFlushSteps)
+      call InitTiming(this%sgg, this%control, this%initialtimestep, this%anyObservation, smallFlushSteps, regularFlushSteps)
 
       call estimate_hdf5_workspace_bytes(this%sgg, this%control, hdf5Bytes)
       call check_memory_budget(hdf5Bytes, 'before time stepping')
@@ -2042,7 +2042,8 @@ contains
                                   mod(this%n, SMALL_PROBE_BUFFER_SIZE) == 0)
             end if
 #ifdef CompileWithMPI
-            if (this%control%num_procs > 1) call MPI_Barrier(SUBCOMM_MPI, ierr)
+            ! Without observations on any rank there is nothing to synchronize.
+            if (this%control%num_procs > 1 .and. this%anyObservation) call MPI_Barrier(SUBCOMM_MPI, ierr)
 #endif
          end if
          if (this%thereAre%Observation) then
