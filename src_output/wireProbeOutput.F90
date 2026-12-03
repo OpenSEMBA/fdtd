@@ -30,7 +30,6 @@ module wireProbeOutput_m
    private :: find_current_segment
    private :: find_charge_segment
    private :: build_output_path
-   private :: probe_bounds_extension
    private :: clear_current_time_data
    private :: clear_charge_time_data
    private :: update_current_holland
@@ -346,32 +345,6 @@ contains
       end if
    end subroutine find_charge_segment
 
-   function probe_bounds_extension(mpidir, coords) result(ext)
-      integer(kind=SINGLE), intent(in) :: mpidir
-      type(cell_coordinate_t), intent(in) :: coords
-      character(len=BUFSIZE) :: ext
-      character(len=BUFSIZE) :: ci, cj, ck
-
-      write (ci, '(i7)') coords%x
-      write (cj, '(i7)') coords%y
-      write (ck, '(i7)') coords%z
-
-#if CompileWithMPI
-      select case (mpidir)
-      case (3)
-         ext = trim(adjustl(ci))//'_'//trim(adjustl(cj))//'_'//trim(adjustl(ck))
-      case (2)
-         ext = trim(adjustl(cj))//'_'//trim(adjustl(ck))//'_'//trim(adjustl(ci))
-      case (1)
-         ext = trim(adjustl(ck))//'_'//trim(adjustl(ci))//'_'//trim(adjustl(cj))
-      case default
-         call log_msg(LOG_FATAL, 'OUTPUT', 'Buggy error in mpidir.')
-      end select
-#else
-      ext = trim(adjustl(ci))//'_'//trim(adjustl(cj))//'_'//trim(adjustl(ck))
-#endif
-   end function probe_bounds_extension
-
    function build_output_path(outExt, field, node, mpidir, coords) result(path)
       character(len=*), intent(in) :: outExt
       integer(kind=SINGLE), intent(in) :: field, node, mpidir
@@ -381,7 +354,7 @@ contains
 
       write (nodeStr, '(i7)') node
       fieldExt = get_prefix_extension(field, mpidir)
-      boundsExt = probe_bounds_extension(mpidir, coords)
+      boundsExt = get_coordinates_extension(coords, mpidir)
 
       path = trim(outExt)//'_'//trim(fieldExt)//'_'// &
              trim(boundsExt)//'_s'//trim(adjustl(nodeStr))
