@@ -5540,6 +5540,17 @@ contains
          call seedSpanMedia(vol%sggMiHx, media%sggMiHx, owned_zi, owned_ze)
          call seedSpanMedia(vol%sggMiHy, media%sggMiHy, owned_zi, owned_ze)
          call seedSpanMedia(vol%sggMiHz, media%sggMiHz, owned_zi, owned_ze)
+#ifdef CompileWithMPI
+         ! Priority checks and the ray-tracing parity depend on media seeded by other ranks.
+         if (num_procs > 1) then
+            call gatherSpanMedia(vol%sggMiEx)
+            call gatherSpanMedia(vol%sggMiEy)
+            call gatherSpanMedia(vol%sggMiEz)
+            call gatherSpanMedia(vol%sggMiHx)
+            call gatherSpanMedia(vol%sggMiHy)
+            call gatherSpanMedia(vol%sggMiHz)
+         end if
+#endif
          call finishSpanSeed(vol%sggMiEx)
          call finishSpanSeed(vol%sggMiEy)
          call finishSpanSeed(vol%sggMiEz)
@@ -5611,6 +5622,17 @@ contains
          if (any(lo > hi)) return
          span_media(lo(1):hi(1), lo(2):hi(2), lo(3):hi(3)) = local_media(lo(1):hi(1), lo(2):hi(2), lo(3):hi(3))
       end subroutine seedSpanMedia
+
+#ifdef CompileWithMPI
+      subroutine gatherSpanMedia(span_media)
+         ! Every span cell is seeded by at most one rank; the others hold UNSEEDED_MEDIUM (-1),
+         ! which never wins a maximum against a valid medium index.
+         integer(kind=INTEGERSIZEOFMEDIAMATRICES), dimension(:,:,:), allocatable, intent(inout) :: span_media
+         integer(kind=4) :: ierr
+         call MPI_AllReduce(MPI_IN_PLACE, span_media, int(size(span_media), 4), INTEGERSIZE, MPI_MAX, SUBCOMM_MPI, ierr)
+         if (ierr /= MPI_SUCCESS) call log_msg(LOG_FATAL, 'PREPROCESS', 'Unable to gather media for a conformal volume')
+      end subroutine gatherSpanMedia
+#endif
 
       subroutine finishSpanSeed(span_media)
          ! Cells outside the global domain are read by the fill stencils as background medium.
