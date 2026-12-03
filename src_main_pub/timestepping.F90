@@ -2541,6 +2541,8 @@ contains
       integer :: i, j, k, n
 
       do n = 1, size(this%conformal_fields%faces)
+         ! Faces on an MPI halo plane are advanced by the neighbour and received after the H flush.
+         if (.not. this%conformal_fields%face_owned(n)) cycle
          corr = 0.0
          c = this%conformal_fields%faces(n)%cell
          i = c(1); j = c(2); k = c(3)
@@ -2653,7 +2655,9 @@ contains
       type(edge_t), dimension(:), allocatable :: aux_edges
       type(conformal_maps_t) :: conformal_maps
       type(map_key_t), dimension(4) :: edges_on_face, faces_on_edge
+      type(conformal_ownership_t) :: ownership
       integer(kind=4), dimension(3) :: cell
+      logical :: face_is_owned
       integer :: i,j,k,n
 
       n = 0
@@ -2663,6 +2667,7 @@ contains
       if (n == 0) then 
          allocate(this%conformal_fields%faces(0))
          allocate(this%conformal_fields%edges(0))
+         allocate(this%conformal_fields%face_owned(0))
          return 
       end if
 
@@ -2672,13 +2677,16 @@ contains
          call addConformalEdges(this%conformal_fields%edges, this%sgg%Med(i)%ConformalEdge)
       end do
 
+      ownership = buildConformalOwnership(this)
+      call filterConformalFeatures(this%conformal_fields, ownership)
+
       call buildConformalMaps(conformal_maps%face_map, & 
                               conformal_maps%edge_map, & 
                               this%conformal_fields%faces, &
                               this%conformal_fields%edges)
 
       call addAdditionalConformalFeatures(conformal_maps, &
-                                          this%conformal_fields%edges)
+                                          this%conformal_fields%edges, ownership)
 
       do i = 1, size(conformal_maps%face_map%keys)
          face => conformal_maps%face_map%getFace(conformal_maps%face_map%keys(i)%key)
@@ -2687,14 +2695,18 @@ contains
          allocate(face%region_II_fields%H)
          face%region_II_fields%H = 0.0
          if (.not. face%is_two_sided) cycle
+         face_is_owned = classifyConformalFace(face%cell, face%direction, ownership) == CONFORMAL_FACE_OWNED
          edges_on_face = buildEdgesOnFace(face%cell, face%direction)
          do j = 1, size(edges_on_face)
-
+            ! Ghost faces also touch edges owned by the neighbour, which are not stored here.
+            if (.not. conformal_maps%edge_map%hasKey(edges_on_face(j)%key)) cycle
             edge => conformal_maps%edge_map%getEdge(edges_on_face(j)%key)
-            if (.not. edge%is_two_sided) then 
-               call assignEdgeFieldsOnFace(this%Ex, this%Ey, this%Ez, face, edges_on_face(j), j)
-            else
-               call assignSplitEdgeFieldsOnFace(face, edge, j)
+            if (face_is_owned) then
+               if (.not. edge%is_two_sided) then 
+                  call assignEdgeFieldsOnFace(this%Ex, this%Ey, this%Ez, face, edges_on_face(j), j)
+               else
+                  call assignSplitEdgeFieldsOnFace(face, edge, j)
+               end if
             end if
 
             faces_on_edge = buildFacesOnEdge(edge%cell, edge%direction)
@@ -2712,6 +2724,28 @@ contains
       end do
    
    end subroutine
+
+   function buildConformalOwnership(this) result(ownership)
+      ! z planes of the conformal features advanced by this rank. Interior MPI cuts follow the
+      ! sweep of each field component; the outer ends of the domain keep the serial behaviour.
+      class(solver_t), intent(in) :: this
+      type(conformal_ownership_t) :: ownership
+      integer(kind=4), dimension(3), parameter :: edge_fields = [IEX, IEY, IEZ], face_fields = [IHX, IHY, IHZ]
+      integer :: d
+      if (this%control%num_procs <= 1) return
+      do d = 1, 3
+         if (this%control%layoutnumber > 0) then
+            ownership%edge_z(1, d) = this%sgg%Sweep(edge_fields(d))%ZI
+            ownership%face_z(1, d) = this%sgg%Sweep(face_fields(d))%ZI
+         end if
+         if (this%control%layoutnumber < this%control%num_procs - 1) then
+            ownership%edge_z(2, d) = this%sgg%Sweep(edge_fields(d))%ZE
+            ownership%face_z(2, d) = this%sgg%Sweep(face_fields(d))%ZE
+         end if
+      end do
+      if (this%control%layoutnumber > 0) ownership%ghost_below = this%sgg%Sweep(IHX)%ZI - 1
+      if (this%control%layoutnumber < this%control%num_procs - 1) ownership%ghost_above = this%sgg%Sweep(IHX)%ZE + 1
+   end function buildConformalOwnership
 
    logical function isConformalSurface(medium)
       type(MediaData_t), intent(in) :: medium
