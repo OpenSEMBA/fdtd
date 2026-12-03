@@ -25,6 +25,7 @@ module smbjson_m
    implicit none
 
    integer, private, parameter :: MAX_LINE = BUFSIZE
+   real, private, parameter :: POSITION_TOLERANCE = 1.0e-4
    character(len=*), parameter :: TAG_MATERIAL = 'material'
    character(len=*), parameter :: TAG_LAYER = 'layer'
 
@@ -65,6 +66,7 @@ module smbjson_m
       procedure, private :: readBlockProbes
       procedure, private :: readVolumicProbes
       procedure, private :: readThinWires
+      procedure, private :: wireEndHasContact
       procedure, private :: readThinSlots
       procedure, private :: readConformalRegions
       !
@@ -2441,6 +2443,256 @@ contains
       end function
    end function
 
+   logical function wireEndHasContact(this, elemId, isInitialEnd) result(res)
+      ! True when the end of the wire polyline elemId touches something a short termination can
+      ! connect to: another wire (or another vertex of the same wire) at that position, a
+      ! conducting material, or a PEC domain boundary. Holland only grounds wire ends on PEC or
+      ! lossy media, so lossless dielectrics and PMC do not count.
+      class(parser_t) :: this
+      integer, intent(in) :: elemId
+      logical, intent(in) :: isInitialEnd
+      type(polyline_t) :: polyline
+      real, dimension(3) :: position
+      integer :: endVertex
+
+      polyline = this%mesh%getPolyline(elemId)
+      if (isInitialEnd) then
+         endVertex = 1
+      else
+         endVertex = size(polyline%coordIds)
+      end if
+      position = positionOf(polyline%coordIds(endVertex))
+      res = touchesWire(position) .or. touchesConductor(position) .or. isOnPECBoundary(position)
+
+   contains
+
+      function positionOf(coordId) result(position)
+         integer, intent(in) :: coordId
+         real, dimension(3) :: position
+         type(coordinate_t) :: coordinate
+         coordinate = this%mesh%getCoordinate(coordId)
+         position = coordinate%position
+      end function
+
+      logical function touchesWire(point)
+         real, dimension(3), intent(in) :: point
+         type(materialAssociation_t), dimension(:), allocatable :: wireMAs
+         type(polyline_t) :: other
+         logical :: found
+         integer :: i, j, k
+
+         touchesWire = .true.
+         ! Another vertex of the same polyline (closed loops), ignoring the segment that starts here.
+         do k = 1, size(polyline%coordIds)
+            if (k == endVertex) cycle
+            if (samePoint(point, positionOf(polyline%coordIds(k)))) return
+         end do
+         do k = 1, size(polyline%coordIds) - 1
+            if (k == endVertex .or. k + 1 == endVertex) cycle
+            if (onSegment(point, positionOf(polyline%coordIds(k)), &
+                          positionOf(polyline%coordIds(k + 1)))) return
+         end do
+
+         wireMAs = [this%getMaterialAssociations([J_MAT_TYPE_UNSHIELDED_MULTIWIRE]), &
+                    this%getMaterialAssociations([J_MAT_TYPE_SHIELDED_MULTIWIRE]), &
+                    this%getMaterialAssociations([J_MAT_TYPE_WIRE])]
+         do i = 1, size(wireMAs)
+            do j = 1, size(wireMAs(i)%elementIds)
+               if (wireMAs(i)%elementIds(j) == elemId) cycle
+               other = this%mesh%getPolyline(wireMAs(i)%elementIds(j), found)
+               if (.not. found) cycle
+               if (polylineTouches(other, point)) return
+            end do
+         end do
+         touchesWire = .false.
+      end function
+
+      logical function touchesConductor(point)
+         real, dimension(3), intent(in) :: point
+         type(json_value), pointer :: allMatAss, mAPtr
+         type(json_value_ptr_t) :: mat
+         type(materialAssociation_t) :: mA
+         character(len=:), allocatable :: matType
+         logical :: found
+         integer :: i, j
+
+         touchesConductor = .false.
+         call this%core%get(this%root, J_MATERIAL_ASSOCIATIONS, allMatAss, found)
+         if (.not. found) return
+         do i = 1, this%core%count(allMatAss)
+            call this%core%get_child(allMatAss, i, mAPtr)
+            mA = this%parseMaterialAssociation(mAPtr)
+            mat = this%matTable%getId(mA%materialId)
+            matType = this%getStrAt(mat%p, J_TYPE)
+            select case (matType)
+            case (J_MAT_TYPE_WIRE, J_MAT_TYPE_UNSHIELDED_MULTIWIRE, J_MAT_TYPE_SHIELDED_MULTIWIRE, &
+                  J_MAT_TYPE_TERMINAL, J_MAT_TYPE_CONNECTOR, J_MAT_TYPE_PMC)
+               cycle
+            case (J_MAT_TYPE_ISOTROPIC)
+               if (abs(this%getRealAt(mat%p, J_MAT_ELECTRIC_CONDUCTIVITY, default=0.0_RKIND)) <= 0.0_RKIND) cycle
+            end select
+            do j = 1, size(mA%elementIds)
+               if (elementTouches(mA%elementIds(j), point)) then
+                  touchesConductor = .true.
+                  return
+               end if
+            end do
+         end do
+      end function
+
+      logical function elementTouches(id, point)
+         integer, intent(in) :: id
+         real, dimension(3), intent(in) :: point
+         type(node_t) :: node
+         type(polyline_t) :: other
+         type(cell_region_t) :: region
+         type(conformal_region_t) :: conformal
+         logical :: found
+         integer :: k
+
+         elementTouches = .true.
+         node = this%mesh%getNode(id, found)
+         if (found) then
+            do k = 1, size(node%coordIds)
+               if (samePoint(point, positionOf(node%coordIds(k)))) return
+            end do
+            elementTouches = .false.
+            return
+         end if
+
+         other = this%mesh%getPolyline(id, found)
+         if (found) then
+            elementTouches = polylineTouches(other, point)
+            return
+         end if
+
+         conformal = this%mesh%getConformalRegion(id, found)
+         if (found) then
+            do k = 1, size(conformal%triangles)
+               if (onTriangle(point, conformal%triangles(k))) return
+            end do
+         end if
+
+         region = this%mesh%getCellRegion(id, found)
+         if (found) then
+            do k = 1, size(region%intervals)
+               if (intervalContains(region%intervals(k), point)) return
+            end do
+         end if
+         elementTouches = .false.
+      end function
+
+      logical function isOnPECBoundary(point)
+         real, dimension(3), intent(in) :: point
+         type(Frontera_t) :: boundary
+         type(Desplazamiento_t) :: grid
+         integer, dimension(3) :: cells
+         integer :: axis
+
+         boundary = this%readBoundary()
+         grid = this%readGrid()
+         cells = [grid%mx2, grid%my2, grid%mz2]
+         isOnPECBoundary = .true.
+         do axis = 1, 3
+            if (abs(point(axis)) <= POSITION_TOLERANCE .and. &
+                boundary%boundaryType(2*axis - 1) == F_PEC) return
+            if (abs(point(axis) - cells(axis)) <= POSITION_TOLERANCE .and. &
+                boundary%boundaryType(2*axis) == F_PEC) return
+         end do
+         isOnPECBoundary = .false.
+      end function
+
+      logical function polylineTouches(line, point)
+         type(polyline_t), intent(in) :: line
+         real, dimension(3), intent(in) :: point
+         integer :: k
+         polylineTouches = .true.
+         if (size(line%coordIds) == 1) then
+            if (samePoint(point, positionOf(line%coordIds(1)))) return
+         end if
+         do k = 1, size(line%coordIds) - 1
+            if (onSegment(point, positionOf(line%coordIds(k)), &
+                          positionOf(line%coordIds(k + 1)))) return
+         end do
+         polylineTouches = .false.
+      end function
+
+   end function wireEndHasContact
+
+   logical function samePoint(a, b)
+      real, dimension(3), intent(in) :: a, b
+      samePoint = all(abs(a - b) <= POSITION_TOLERANCE)
+   end function
+
+   logical function onSegment(point, a, b)
+      ! True when point lies on the segment from a to b.
+      real, dimension(3), intent(in) :: point, a, b
+      real, dimension(3) :: d
+      real :: t, len2
+      d = b - a
+      len2 = dot_product(d, d)
+      if (len2 <= POSITION_TOLERANCE**2) then
+         onSegment = samePoint(point, a)
+         return
+      end if
+      t = dot_product(point - a, d) / len2
+      onSegment = t >= -POSITION_TOLERANCE .and. t <= 1.0 + POSITION_TOLERANCE .and. &
+                  samePoint(point, a + t*d)
+   end function
+
+   logical function onTriangle(point, triangle)
+      ! True when point lies on the triangle (on its plane and inside its edges).
+      real, dimension(3), intent(in) :: point
+      type(triangle_t), intent(in) :: triangle
+      real, dimension(3) :: a, b, c, normal
+      real :: area2
+      a = triangle%vertices(1)%position
+      b = triangle%vertices(2)%position
+      c = triangle%vertices(3)%position
+      normal = cross(b - a, c - a)
+      area2 = sqrt(dot_product(normal, normal))
+      onTriangle = .false.
+      if (area2 <= POSITION_TOLERANCE**2) return
+      if (abs(dot_product(point - a, normal)) / area2 > POSITION_TOLERANCE) return
+      onTriangle = dot_product(cross(b - a, point - a), normal) >= -POSITION_TOLERANCE*area2 .and. &
+                   dot_product(cross(c - b, point - b), normal) >= -POSITION_TOLERANCE*area2 .and. &
+                   dot_product(cross(a - c, point - c), normal) >= -POSITION_TOLERANCE*area2
+   contains
+      function cross(u, v) result(w)
+         real, dimension(3), intent(in) :: u, v
+         real, dimension(3) :: w
+         w = [u(2)*v(3) - u(3)*v(2), u(3)*v(1) - u(1)*v(3), u(1)*v(2) - u(2)*v(1)]
+      end function
+   end function
+
+   logical function intervalContains(interval, point)
+      ! True when the grid point lies in the closed box spanned by the cell interval.
+      type(cell_interval_t), intent(in) :: interval
+      real, dimension(3), intent(in) :: point
+      real, dimension(3) :: lo, hi
+      lo = min(interval%startNode%cell, interval%endNode%cell)
+      hi = max(interval%startNode%cell, interval%endNode%cell)
+      intervalContains = all(point >= lo - POSITION_TOLERANCE) .and. all(point <= hi + POSITION_TOLERANCE)
+   end function
+
+   function floatingShortMessage(cableName, conductor, isInitialEnd, position) result(res)
+      character(len=*), intent(in) :: cableName
+      integer, intent(in) :: conductor
+      logical, intent(in) :: isInitialEnd
+      real, dimension(3), intent(in) :: position
+      character(len=:), allocatable :: res
+      character(len=BUFSIZE) :: buffer
+      character(len=:), allocatable :: side
+      if (isInitialEnd) then
+         side = 'initial'
+      else
+         side = 'end'
+      end if
+      write(buffer, '(a,a,a,i0,a,a,a,3(g0.6,1x),a)') 'Wire terminal is short but touches no wire, conductor or PEC boundary: cable ', &
+         cableName, ', conductor ', conductor, ', ', side, ' end at (', position, '). Use an open termination or connect it.'
+      res = trim(buffer)
+   end function
+
    subroutine readThinWires(this, res, sonda)
       class(parser_t) :: this
       type(ThinWires_t), intent(out) :: res
@@ -2567,6 +2819,7 @@ contains
             type(polyline_t) :: polyline
             character (len=MAX_LINE) :: tagLabel
             type(generator_description_t), dimension(:), allocatable :: genDesc
+            type(coordinate_t) :: endCoordinate
 
             polyline = this%mesh%getPolyline(cable%elementIds(1))
             linels = this%mesh%polylineToLinels(polyline)
@@ -2608,6 +2861,21 @@ contains
             tagLabel = this%buildTagName(cable%materialId, cable%elementIds(1))
 
             genDesc = readGeneratorOnThinWire(linels, cable%elementIds)
+
+            ! Short and open map to the same Holland termination, so a short end with nothing
+            ! to short to must be rejected here, as in the MTLN path.
+            if (isShortTerminal(cable%initialTerminalId) .and. &
+                .not. this%wireEndHasContact(cable%elementIds(1), .true.)) then
+               endCoordinate = this%mesh%getCoordinate(polyline%coordIds(1))
+               call log_msg(LOG_FATAL, 'SMBJSON', floatingShortMessage(trim(tagLabel), 1, .true., &
+                  endCoordinate%position))
+            end if
+            if (isShortTerminal(cable%endTerminalId) .and. &
+                .not. this%wireEndHasContact(cable%elementIds(1), .false.)) then
+               endCoordinate = this%mesh%getCoordinate(polyline%coordIds(size(polyline%coordIds)))
+               call log_msg(LOG_FATAL, 'SMBJSON', floatingShortMessage(trim(tagLabel), 1, .false., &
+                  endCoordinate%position))
+            end if
 
             res%n_twc = size(linels)
             res%n_twc_max = size(linels)
@@ -2779,6 +3047,20 @@ contains
             call log_msg(LOG_ERROR, 'SMBJSON', "Error reading wire terminal. Holland wires only support open, short, and series terminations")
          end select
 
+      end function
+
+      logical function isShortTerminal(terminalId)
+         integer, intent(in) :: terminalId
+         type(json_value_ptr_t) :: terminal
+         type(json_value), pointer :: tms, tm
+         logical :: found
+         isShortTerminal = .false.
+         terminal = this%matTable%getId(terminalId)
+         call this%core%get(terminal%p, J_MAT_TERM_TERMINATIONS, tms, found)
+         if (.not. found) return
+         if (this%core%count(tms) /= 1) return
+         call this%core%get_child(tms, 1, tm)
+         isShortTerminal = this%getStrAt(tm, J_TYPE, default='') == J_MAT_TERM_TYPE_SHORT
       end function
 
       function strToTerminationType(label) result(res)
@@ -3829,7 +4111,6 @@ contains
          type(aux_node_t) :: res
          integer :: cable_index
          integer :: stat
-         character(len=BUFSIZE) :: warningMsg
          call this%core%get_child(termination_list, elementIndex, termination)
          
          res%node%termination%termination_type = readTerminationType(termination)
@@ -3856,185 +4137,14 @@ contains
                res%relPos = this%mesh%getCoordinate(polyline%coordIds(ubound(polyline%coordIds,1)))
             end if
 
+            ! A short on a shielded cable goes to its shield, which always exists.
             if (res%node%termination%termination_type == TERMINATION_SHORT .and. .not. isShieldedCable) then
-               if (.not. terminalTouchesAnyEntity(res%cId, res%relPos, id)) then
-                  res%node%termination%termination_type = TERMINATION_OPEN
-                  write(warningMsg, '(A)') 'MTLN terminal on cable '//trim(res%node%belongs_to_cable%name)// &
-                        ' (conductor '//trim(intToStr(elementIndex))//', side '//trim(sideToStr(label))//') is short but not touching any wire or non-vacuum material. Treating as open.'
-                  call log_msg(LOG_WARN, 'SMBJSON', trim(warningMsg))
+               if (.not. this%wireEndHasContact(id, label == TERMINAL_NODE_SIDE_INI)) then
+                  call log_msg(LOG_FATAL, 'SMBJSON', floatingShortMessage(trim(res%node%belongs_to_cable%name), &
+                     elementIndex, label == TERMINAL_NODE_SIDE_INI, res%relPos%position))
                end if
             end if
          end if
-      end function
-
-      logical function terminalTouchesAnyEntity(cId, relPos, ownElemId)
-         integer, intent(in) :: cId, ownElemId
-         type(coordinate_t), intent(in) :: relPos
-         terminalTouchesAnyEntity = touchesOtherWire(cId, ownElemId) .or. touchesNonVacuumMaterial(cId, relPos)
-      end function
-
-      logical function touchesOtherWire(cId, ownElemId)
-         integer, intent(in) :: cId, ownElemId
-         type(materialAssociation_t), dimension(:), allocatable :: wireMAs
-         type(polyline_t) :: pl
-         logical :: found
-         integer :: i, j
-
-         wireMAs = [this%getMaterialAssociations([J_MAT_TYPE_UNSHIELDED_MULTIWIRE]), &
-                    this%getMaterialAssociations([J_MAT_TYPE_SHIELDED_MULTIWIRE]), &
-                    this%getMaterialAssociations([J_MAT_TYPE_WIRE])]
-
-         do i = 1, size(wireMAs)
-            do j = 1, size(wireMAs(i)%elementIds)
-               if (wireMAs(i)%elementIds(j) == ownElemId) cycle
-               pl = this%mesh%getPolyline(wireMAs(i)%elementIds(j), found)
-               if (found) then
-                  if (any(pl%coordIds == cId)) then
-                     touchesOtherWire = .true.
-                     return
-                  end if
-               end if
-            end do
-         end do
-         touchesOtherWire = .false.
-      end function
-
-      logical function touchesNonVacuumMaterial(cId, relPos)
-         integer, intent(in) :: cId
-         type(coordinate_t), intent(in) :: relPos
-         type(json_value), pointer :: allMatAss, mAPtr
-         type(json_value_ptr_t) :: mat
-         type(materialAssociation_t) :: mA
-         character(len=:), allocatable :: matType
-         logical :: found
-         integer :: i, j, ix, iy, iz
-
-         ix = nint(relPos%position(1))
-         iy = nint(relPos%position(2))
-         iz = nint(relPos%position(3))
-
-         call this%core%get(this%root, J_MATERIAL_ASSOCIATIONS, allMatAss, found)
-         if (.not. found) then
-            touchesNonVacuumMaterial = .false.
-            return
-         end if
-
-         do i = 1, this%core%count(allMatAss)
-            call this%core%get_child(allMatAss, i, mAPtr)
-            mA = this%parseMaterialAssociation(mAPtr)
-            mat = this%matTable%getId(mA%materialId)
-            matType = this%getStrAt(mat%p, J_TYPE)
-
-            if (matType == J_MAT_TYPE_WIRE .or. &
-                matType == J_MAT_TYPE_UNSHIELDED_MULTIWIRE .or. &
-                matType == J_MAT_TYPE_SHIELDED_MULTIWIRE .or. &
-                matType == J_MAT_TYPE_TERMINAL .or. &
-                matType == J_MAT_TYPE_CONNECTOR) cycle
-
-            if (matType == J_MAT_TYPE_ISOTROPIC) then
-               if (isVacuumIsotropic(mat%p)) cycle
-            end if
-
-            do j = 1, size(mA%elementIds)
-               if (elementTouchesCoordinate(mA%elementIds(j), cId, ix, iy, iz)) then
-                  touchesNonVacuumMaterial = .true.
-                  return
-               end if
-            end do
-         end do
-
-         touchesNonVacuumMaterial = .false.
-      end function
-
-      logical function elementTouchesCoordinate(elemId, cId, ix, iy, iz)
-         integer, intent(in) :: elemId, cId, ix, iy, iz
-         type(node_t) :: node
-         type(polyline_t) :: pl
-         type(cell_region_t) :: cr
-         logical :: found
-         integer :: k
-
-         node = this%mesh%getNode(elemId, found)
-         if (found) then
-            elementTouchesCoordinate = any(node%coordIds == cId)
-            return
-         end if
-
-         pl = this%mesh%getPolyline(elemId, found)
-         if (found) then
-            elementTouchesCoordinate = any(pl%coordIds == cId)
-            return
-         end if
-
-         cr = this%mesh%getCellRegion(elemId, found)
-         if (found) then
-            do k = 1, size(cr%intervals)
-               if (intervalContainsNode(cr%intervals(k), ix, iy, iz)) then
-                  elementTouchesCoordinate = .true.
-                  return
-               end if
-            end do
-         end if
-
-         elementTouchesCoordinate = .false.
-      end function
-
-      logical function intervalContainsNode(interval, ix, iy, iz)
-         type(cell_interval_t), intent(in) :: interval
-         integer, intent(in) :: ix, iy, iz
-         integer :: ax, bx, ay, by, az, bz
-
-         ax = min(interval%startNode%cell(1), interval%endNode%cell(1))
-         bx = max(interval%startNode%cell(1), interval%endNode%cell(1))
-         ay = min(interval%startNode%cell(2), interval%endNode%cell(2))
-         by = max(interval%startNode%cell(2), interval%endNode%cell(2))
-         az = min(interval%startNode%cell(3), interval%endNode%cell(3))
-         bz = max(interval%startNode%cell(3), interval%endNode%cell(3))
-
-         intervalContainsNode = (ix >= ax .and. ix <= bx .and. &
-                                 iy >= ay .and. iy <= by .and. &
-                                 iz >= az .and. iz <= bz)
-      end function
-
-      logical function isVacuumIsotropic(matPtr)
-         type(json_value), pointer, intent(in) :: matPtr
-         real(kind=RKIND) :: relEps, relMu, sigmaE, sigmaM
-         real(kind=RKIND) :: absEps, absMu
-         real(kind=RKIND), parameter :: TOL = 1.0e-12_RKIND
-
-         relEps = this%getRealAt(matPtr, J_MAT_REL_PERMITTIVITY, default = 1.0_RKIND)
-         relMu = this%getRealAt(matPtr, J_MAT_REL_PERMEABILITY, default = 1.0_RKIND)
-         sigmaE = this%getRealAt(matPtr, J_MAT_ELECTRIC_CONDUCTIVITY, default = 0.0_RKIND)
-         sigmaM = this%getRealAt(matPtr, J_MAT_MAGNETIC_CONDUCTIVITY, default = 0.0_RKIND)
-
-         absEps = this%getRealAt(matPtr, J_MAT_ABS_PERMITTIVITY, default = relEps*EPSILON_VACUUM)
-         absMu = this%getRealAt(matPtr, J_MAT_ABS_PERMEABILITY, default = relMu*MU_VACUUM)
-
-         isVacuumIsotropic = abs(relEps - 1.0_RKIND) <= tol .and. &
-                             abs(relMu - 1.0_RKIND) <= tol .and. &
-                             abs(absEps - EPSILON_VACUUM) <= max(tol, tol*EPSILON_VACUUM) .and. &
-                             abs(absMu - MU_VACUUM) <= max(tol, tol*MU_VACUUM) .and. &
-                             abs(sigmaE) <= tol .and. abs(sigmaM) <= tol
-      end function
-
-      function sideToStr(side) result(res)
-         integer, intent(in) :: side
-         character(len=:), allocatable :: res
-         if (side == TERMINAL_NODE_SIDE_INI) then
-            res = 'initial'
-         else if (side == TERMINAL_NODE_SIDE_END) then
-            res = 'end'
-         else
-            res = 'undefined'
-         end if
-      end function
-
-      function intToStr(v) result(res)
-         integer, intent(in) :: v
-         character(len=:), allocatable :: res
-         character(len=20) :: tmp
-         write(tmp, '(I0)') v
-         res = trim(tmp)
       end function
 
       function readGeneratorOnTermination(id, label) result(res)
