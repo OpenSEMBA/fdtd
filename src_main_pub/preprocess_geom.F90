@@ -5361,6 +5361,60 @@ contains
             kk >= Alloc_iHz_ZI .and. kk <= Alloc_iHz_ZE
       end function
 
+      ! Conformal features carry global cell coordinates. Under MPI only the cells inside this
+      ! rank's allocation may be written to the media matrices or kept for the time loop.
+      logical function inMediaArray(array, cell)
+         integer(kind=INTEGERSIZEOFMEDIAMATRICES), dimension(:,:,:), allocatable, intent(in) :: array
+         integer(kind=4), dimension(3), intent(in) :: cell
+         inMediaArray = all(cell >= lbound(array)) .and. all(cell <= ubound(array))
+      end function
+
+      logical function edgeInMediaArray(media, direction, cell)
+         type(media_matrices_t), intent(in) :: media
+         integer(kind=4), intent(in) :: direction
+         integer(kind=4), dimension(3), intent(in) :: cell
+         select case (direction)
+         case (E_X); edgeInMediaArray = inMediaArray(media%sggMiEx, cell)
+         case (E_Y); edgeInMediaArray = inMediaArray(media%sggMiEy, cell)
+         case (E_Z); edgeInMediaArray = inMediaArray(media%sggMiEz, cell)
+         case default; edgeInMediaArray = .false.
+         end select
+      end function
+
+      logical function faceInMediaArray(media, direction, cell)
+         type(media_matrices_t), intent(in) :: media
+         integer(kind=4), intent(in) :: direction
+         integer(kind=4), dimension(3), intent(in) :: cell
+         select case (direction)
+         case (F_X); faceInMediaArray = inMediaArray(media%sggMiHx, cell)
+         case (F_Y); faceInMediaArray = inMediaArray(media%sggMiHy, cell)
+         case (F_Z); faceInMediaArray = inMediaArray(media%sggMiHz, cell)
+         case default; faceInMediaArray = .false.
+         end select
+      end function
+
+      logical function edgeInLocalAlloc(direction, cell)
+         integer(kind=4), intent(in) :: direction
+         integer(kind=4), dimension(3), intent(in) :: cell
+         select case (direction)
+         case (E_X); edgeInLocalAlloc = inExBounds(cell(1), cell(2), cell(3))
+         case (E_Y); edgeInLocalAlloc = inEyBounds(cell(1), cell(2), cell(3))
+         case (E_Z); edgeInLocalAlloc = inEzBounds(cell(1), cell(2), cell(3))
+         case default; edgeInLocalAlloc = .false.
+         end select
+      end function
+
+      logical function faceInLocalAlloc(direction, cell)
+         integer(kind=4), intent(in) :: direction
+         integer(kind=4), dimension(3), intent(in) :: cell
+         select case (direction)
+         case (F_X); faceInLocalAlloc = inHxBounds(cell(1), cell(2), cell(3))
+         case (F_Y); faceInLocalAlloc = inHyBounds(cell(1), cell(2), cell(3))
+         case (F_Z); faceInLocalAlloc = inHzBounds(cell(1), cell(2), cell(3))
+         case default; faceInLocalAlloc = .false.
+         end select
+      end function
+
       function computeConformalTimeFactor(volumes, surfaces) result(res)
          type(ConformalMedia_t), dimension(:), allocatable, intent(in) :: volumes, surfaces
          real(kind=rkind) :: res
@@ -5517,6 +5571,7 @@ contains
          type(face_t), dimension(:), allocatable :: combined_faces
          integer(kind=4), intent(in) :: type
          integer :: j, k, accepted_faces, next_face, existing_face_media
+         integer(kind=4) :: direction
          do j = 1, conformal_media%n_faces_media
             if (conformal_media%face_media(j)%ratio /= 0) then
                face_media = num_media + findloc(face_ratios, conformal_media%face_media(j)%ratio, 1)
@@ -5537,7 +5592,10 @@ contains
             accepted_faces = 0
             do k = 1, conformal_media%face_media(j)%size
                cell(:) = conformal_media%face_media(j)%faces(k)%cell(:)
-               select case(conformal_media%face_media(j)%faces(k)%direction)
+               direction = conformal_media%face_media(j)%faces(k)%direction
+               if (.not. faceInMediaArray(media, direction, cell)) cycle
+               if (.not. faceInLocalAlloc(direction, cell)) cycle
+               select case(direction)
                case(F_X); existing_face_media = media%sggMiHx(cell(1), cell(2), cell(3))
                case(F_Y); existing_face_media = media%sggMiHy(cell(1), cell(2), cell(3))
                case(F_Z); existing_face_media = media%sggMiHz(cell(1), cell(2), cell(3))
@@ -5550,7 +5608,9 @@ contains
             next_face = previous_faces
             do k = 1, conformal_media%face_media(j)%size
                cell(:) = conformal_media%face_media(j)%faces(k)%cell(:)
-               select case(conformal_media%face_media(j)%faces(k)%direction)
+               direction = conformal_media%face_media(j)%faces(k)%direction
+               if (.not. faceInMediaArray(media, direction, cell)) cycle
+               select case(direction)
                case(F_X); existing_face_media = media%sggMiHx(cell(1), cell(2), cell(3))
                case(F_Y); existing_face_media = media%sggMiHy(cell(1), cell(2), cell(3))
                case(F_Z); existing_face_media = media%sggMiHz(cell(1), cell(2), cell(3))
@@ -5575,6 +5635,7 @@ contains
                case(F_Z)
                   media%sggMiHz(cell(1), cell(2), cell(3)) = face_media
                end select
+               if (.not. faceInLocalAlloc(direction, cell)) cycle
                next_face = next_face+1
                combined_faces(next_face) = conformal_media%face_media(j)%faces(k)
             end do
@@ -5607,7 +5668,8 @@ contains
          integer(kind=4) :: previous_edges
          type(edge_t), dimension(:), allocatable :: combined_edges
          integer(kind=4), intent(in) :: type
-         integer :: j, k
+         integer :: j, k, accepted_edges, next_edge
+         integer(kind=4) :: direction
          real, dimension(3) :: normal
 
          do j = 1, conformal_media%n_edges_media
@@ -5628,10 +5690,20 @@ contains
             end if
             previous_edges = 0
             if (allocated(sgg%Med(edge_media)%ConformalEdge)) previous_edges = ubound(sgg%Med(edge_media)%ConformalEdge, 1)
-            allocate(combined_edges(previous_edges + conformal_media%edge_media(j)%size))
-            if (previous_edges > 0) combined_edges(1:previous_edges) = sgg%Med(edge_media)%ConformalEdge
+            accepted_edges = 0
             do k = 1, conformal_media%edge_media(j)%size
                cell(:) = conformal_media%edge_media(j)%edges(k)%cell(:)
+               direction = conformal_media%edge_media(j)%edges(k)%direction
+               if (edgeInMediaArray(media, direction, cell) .and. edgeInLocalAlloc(direction, cell)) &
+                  accepted_edges = accepted_edges + 1
+            end do
+            allocate(combined_edges(previous_edges + accepted_edges))
+            if (previous_edges > 0) combined_edges(1:previous_edges) = sgg%Med(edge_media)%ConformalEdge
+            next_edge = previous_edges
+            do k = 1, conformal_media%edge_media(j)%size
+               cell(:) = conformal_media%edge_media(j)%edges(k)%cell(:)
+               direction = conformal_media%edge_media(j)%edges(k)%direction
+               if (.not. edgeInMediaArray(media, direction, cell)) cycle
 
                ! if (cell(1) < bbox%xi) bbox%xi = cell(1)
                ! if (cell(1) > bbox%xe) bbox%xe = cell(1)
@@ -5648,7 +5720,9 @@ contains
                case(E_Z)
                   media%sggMiEz(cell(1), cell(2), cell(3)) = edge_media
                end select
-               combined_edges(previous_edges + k) = conformal_media%edge_media(j)%edges(k)
+               if (.not. edgeInLocalAlloc(direction, cell)) cycle
+               next_edge = next_edge + 1
+               combined_edges(next_edge) = conformal_media%edge_media(j)%edges(k)
             end do
             call move_alloc(combined_edges, sgg%Med(edge_media)%ConformalEdge)
          end do
