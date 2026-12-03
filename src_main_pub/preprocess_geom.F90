@@ -21,6 +21,7 @@ module Preprocess_m
    use FDETYPES_m
    use DMMA_m
    use directoryUtils_m, only: file_has_samples
+   use memoryBudget_m, only: check_memory_budget
    use conformal_m, F_X => FACE_X, F_Y => FACE_Y, F_Z => FACE_Z, E_X => EDGE_X, E_Y => EDGE_Y, E_Z => EDGE_Z
    implicit none
 !!!module global variables
@@ -58,6 +59,8 @@ contains
       logical, intent (inout) :: createmapvtk
       type(limit_t), dimension(1:6) :: SINPML_fullsize, fullsize
       type(XYZlimit_t), dimension(1:6) :: global_alloc
+      integer(kind=INTEGERSIZEOFMEDIAMATRICES), parameter :: UNSEEDED_MEDIUM = -1
+      integer(kind=IKINDMTAG), parameter :: TAG_UNSET = -huge(0_IKINDMTAG)
       type(SGGFDTDINFO_t), intent(inout) :: sgg
       character(len=BUFSIZE) :: extraSwitches
 
@@ -2526,17 +2529,7 @@ contains
       !END SLANTED WIRES
 
       do j = 1, ubound(conformal_volumes,1)
-
-         call addConformalMedia(sgg, media, conformal_volumes(j), edge_ratios, face_ratios, contamedia, volume_side_maps(j), isVolume)
-         numertag = searchtag(tagtype,conformal_volumes(j)%tag)
-         call CreateConformalPECVolume (layoutnumber, media%sggMtag, tag_numbers, numertag, media%sggMiEx, media%sggMiEy, media%sggMiEz, &
-            & media%sggMiHx, media%sggMiHy, media%sggMiHz,  Alloc_iEx_XI, &
-            & Alloc_iEx_XE, Alloc_iEx_YI, Alloc_iEx_YE, Alloc_iEx_ZI, Alloc_iEx_ZE, Alloc_iEy_XI, Alloc_iEy_XE, Alloc_iEy_YI, &
-            & Alloc_iEy_YE, Alloc_iEy_ZI, Alloc_iEy_ZE, Alloc_iEz_XI, Alloc_iEz_XE, Alloc_iEz_YI, Alloc_iEz_YE, Alloc_iEz_ZI, &
-            & Alloc_iEz_ZE, Alloc_iHx_XI, Alloc_iHx_XE, Alloc_iHx_YI, Alloc_iHx_YE, Alloc_iHx_ZI, Alloc_iHx_ZE, Alloc_iHy_XI, &
-            & Alloc_iHy_XE, Alloc_iHy_YI, Alloc_iHy_YE, Alloc_iHy_ZI, Alloc_iHy_ZE, Alloc_iHz_XI, Alloc_iHz_XE, Alloc_iHz_YI, &
-            & Alloc_iHz_YE, Alloc_iHz_ZI, Alloc_iHz_ZE, sgg%Med, sgg%NumMedia, conformal_volumes(j)%bbox, 0)
-
+         call processConformalVolume(conformal_volumes(j), volume_side_maps(j))
       end do
 
       if (ubound(conformal_volumes, 1) > 0) then
@@ -5511,6 +5504,151 @@ contains
             end do
          end do
       end subroutine getDifferentFaceRatios
+
+      subroutine processConformalVolume(volume, side_map)
+         ! Stamps and fills one conformal PEC volume on temporary arrays spanning the whole
+         ! element, so that the ray-tracing fill sees the same media as a serial run even when
+         ! the volume crosses an MPI cut. Only the cells changed by the volume are copied back
+         ! into this rank's media matrices and tag lists.
+         type(ConformalMedia_t), intent(in) :: volume
+         type(side_tris_map_t), intent(in) :: side_map
+         type(XYZlimit_t) :: span
+         type(media_matrices_t) :: vol, seed
+         type(taglist_t) :: vol_tags
+         integer(kind=4) :: owned_zi, owned_ze
+         integer(kind=8) :: span_cells
+
+         span = conformalVolumeSpan(volume)
+         if (span%XI > span%XE .or. span%YI > span%YE .or. span%ZI > span%ZE) return
+
+         span_cells = int(span%XE - span%XI + 1, 8) * int(span%YE - span%YI + 1, 8) * int(span%ZE - span%ZI + 1, 8)
+         call check_memory_budget(span_cells * (12_8 * int(INTEGERSIZEOFMEDIAMATRICES, 8) + 7_8 * int(IKINDMTAG, 8)), &
+                                  'before conformal volume filling')
+
+         ! Each z plane is seeded by exactly one rank: the one whose sweep owns it.
+         owned_zi = -huge(0_4)
+         owned_ze = huge(0_4)
+         if (num_procs > 1) then
+            if (layoutnumber > 0) owned_zi = sgg%Sweep(IHX)%ZI
+            if (layoutnumber < num_procs - 1) owned_ze = sgg%Sweep(IHX)%ZE
+         end if
+
+         call allocateSpanMedia(vol, span)
+         call seedSpanMedia(vol%sggMiEx, media%sggMiEx, owned_zi, owned_ze)
+         call seedSpanMedia(vol%sggMiEy, media%sggMiEy, owned_zi, owned_ze)
+         call seedSpanMedia(vol%sggMiEz, media%sggMiEz, owned_zi, owned_ze)
+         call seedSpanMedia(vol%sggMiHx, media%sggMiHx, owned_zi, owned_ze)
+         call seedSpanMedia(vol%sggMiHy, media%sggMiHy, owned_zi, owned_ze)
+         call seedSpanMedia(vol%sggMiHz, media%sggMiHz, owned_zi, owned_ze)
+         call finishSpanSeed(vol%sggMiEx)
+         call finishSpanSeed(vol%sggMiEy)
+         call finishSpanSeed(vol%sggMiEz)
+         call finishSpanSeed(vol%sggMiHx)
+         call finishSpanSeed(vol%sggMiHy)
+         call finishSpanSeed(vol%sggMiHz)
+         vol%sggMtag = TAG_UNSET
+         call allocateSpanTags(vol_tags, span)
+         seed = vol
+
+         call addConformalMedia(sgg, vol, volume, edge_ratios, face_ratios, contamedia, side_map, isVolume)
+         numertag = searchtag(tagtype, volume%tag)
+         call CreateConformalPECVolume (layoutnumber, vol%sggMtag, vol_tags, numertag, vol%sggMiEx, vol%sggMiEy, vol%sggMiEz, &
+            & vol%sggMiHx, vol%sggMiHy, vol%sggMiHz, &
+            & span%XI, span%XE, span%YI, span%YE, span%ZI, span%ZE, span%XI, span%XE, span%YI, span%YE, span%ZI, span%ZE, &
+            & span%XI, span%XE, span%YI, span%YE, span%ZI, span%ZE, span%XI, span%XE, span%YI, span%YE, span%ZI, span%ZE, &
+            & span%XI, span%XE, span%YI, span%YE, span%ZI, span%ZE, span%XI, span%XE, span%YI, span%YE, span%ZI, span%ZE, &
+            & sgg%Med, sgg%NumMedia, volume%bbox, 0)
+
+         call copyChangedMedia(media%sggMiEx, vol%sggMiEx, seed%sggMiEx)
+         call copyChangedMedia(media%sggMiEy, vol%sggMiEy, seed%sggMiEy)
+         call copyChangedMedia(media%sggMiEz, vol%sggMiEz, seed%sggMiEz)
+         call copyChangedMedia(media%sggMiHx, vol%sggMiHx, seed%sggMiHx)
+         call copyChangedMedia(media%sggMiHy, vol%sggMiHy, seed%sggMiHy)
+         call copyChangedMedia(media%sggMiHz, vol%sggMiHz, seed%sggMiHz)
+         call copyWrittenTags(media%sggMtag, vol%sggMtag)
+         call copyWrittenTags(tag_numbers%edge%x, vol_tags%edge%x)
+         call copyWrittenTags(tag_numbers%edge%y, vol_tags%edge%y)
+         call copyWrittenTags(tag_numbers%edge%z, vol_tags%edge%z)
+         call copyWrittenTags(tag_numbers%face%x, vol_tags%face%x)
+         call copyWrittenTags(tag_numbers%face%y, vol_tags%face%y)
+         call copyWrittenTags(tag_numbers%face%z, vol_tags%face%z)
+      end subroutine processConformalVolume
+
+      subroutine allocateSpanMedia(span_media, span)
+         type(media_matrices_t), intent(inout) :: span_media
+         type(XYZlimit_t), intent(in) :: span
+         allocate(span_media%sggMiEx(span%XI:span%XE, span%YI:span%YE, span%ZI:span%ZE))
+         allocate(span_media%sggMiEy(span%XI:span%XE, span%YI:span%YE, span%ZI:span%ZE))
+         allocate(span_media%sggMiEz(span%XI:span%XE, span%YI:span%YE, span%ZI:span%ZE))
+         allocate(span_media%sggMiHx(span%XI:span%XE, span%YI:span%YE, span%ZI:span%ZE))
+         allocate(span_media%sggMiHy(span%XI:span%XE, span%YI:span%YE, span%ZI:span%ZE))
+         allocate(span_media%sggMiHz(span%XI:span%XE, span%YI:span%YE, span%ZI:span%ZE))
+         allocate(span_media%sggMtag(span%XI:span%XE, span%YI:span%YE, span%ZI:span%ZE))
+      end subroutine allocateSpanMedia
+
+      subroutine allocateSpanTags(span_tags, span)
+         type(taglist_t), intent(inout) :: span_tags
+         type(XYZlimit_t), intent(in) :: span
+         allocate(span_tags%edge%x(span%XI:span%XE, span%YI:span%YE, span%ZI:span%ZE), source=TAG_UNSET)
+         allocate(span_tags%edge%y(span%XI:span%XE, span%YI:span%YE, span%ZI:span%ZE), source=TAG_UNSET)
+         allocate(span_tags%edge%z(span%XI:span%XE, span%YI:span%YE, span%ZI:span%ZE), source=TAG_UNSET)
+         allocate(span_tags%face%x(span%XI:span%XE, span%YI:span%YE, span%ZI:span%ZE), source=TAG_UNSET)
+         allocate(span_tags%face%y(span%XI:span%XE, span%YI:span%YE, span%ZI:span%ZE), source=TAG_UNSET)
+         allocate(span_tags%face%z(span%XI:span%XE, span%YI:span%YE, span%ZI:span%ZE), source=TAG_UNSET)
+      end subroutine allocateSpanTags
+
+      subroutine seedSpanMedia(span_media, local_media, owned_zi, owned_ze)
+         ! Copies the z planes this rank owns; every other cell keeps UNSEEDED_MEDIUM.
+         integer(kind=INTEGERSIZEOFMEDIAMATRICES), dimension(:,:,:), allocatable, intent(inout) :: span_media
+         integer(kind=INTEGERSIZEOFMEDIAMATRICES), dimension(:,:,:), allocatable, intent(in) :: local_media
+         integer(kind=4), intent(in) :: owned_zi, owned_ze
+         integer(kind=4), dimension(3) :: lo, hi
+         span_media = UNSEEDED_MEDIUM
+         lo = max(lbound(span_media), lbound(local_media))
+         hi = min(ubound(span_media), ubound(local_media))
+         lo(3) = max(lo(3), owned_zi)
+         hi(3) = min(hi(3), owned_ze)
+         if (any(lo > hi)) return
+         span_media(lo(1):hi(1), lo(2):hi(2), lo(3):hi(3)) = local_media(lo(1):hi(1), lo(2):hi(2), lo(3):hi(3))
+      end subroutine seedSpanMedia
+
+      subroutine finishSpanSeed(span_media)
+         ! Cells outside the global domain are read by the fill stencils as background medium.
+         integer(kind=INTEGERSIZEOFMEDIAMATRICES), dimension(:,:,:), allocatable, intent(inout) :: span_media
+         where (span_media == UNSEEDED_MEDIUM) span_media = 1
+      end subroutine finishSpanSeed
+
+      subroutine copyChangedMedia(local_media, span_media, seed_media)
+         integer(kind=INTEGERSIZEOFMEDIAMATRICES), dimension(:,:,:), allocatable, intent(inout) :: local_media
+         integer(kind=INTEGERSIZEOFMEDIAMATRICES), dimension(:,:,:), allocatable, intent(in) :: span_media, seed_media
+         integer(kind=4), dimension(3) :: lo, hi
+         integer(kind=4) :: i, j, k
+         lo = max(lbound(local_media), lbound(span_media))
+         hi = min(ubound(local_media), ubound(span_media))
+         do k = lo(3), hi(3)
+            do j = lo(2), hi(2)
+               do i = lo(1), hi(1)
+                  if (span_media(i,j,k) /= seed_media(i,j,k)) local_media(i,j,k) = span_media(i,j,k)
+               end do
+            end do
+         end do
+      end subroutine copyChangedMedia
+
+      subroutine copyWrittenTags(local_tags, span_tags)
+         integer(kind=IKINDMTAG), dimension(:,:,:), allocatable, intent(inout) :: local_tags
+         integer(kind=IKINDMTAG), dimension(:,:,:), allocatable, intent(in) :: span_tags
+         integer(kind=4), dimension(3) :: lo, hi
+         integer(kind=4) :: i, j, k
+         lo = max(lbound(local_tags), lbound(span_tags))
+         hi = min(ubound(local_tags), ubound(span_tags))
+         do k = lo(3), hi(3)
+            do j = lo(2), hi(2)
+               do i = lo(1), hi(1)
+                  if (span_tags(i,j,k) /= TAG_UNSET) local_tags(i,j,k) = span_tags(i,j,k)
+               end do
+            end do
+         end do
+      end subroutine copyWrittenTags
 
       subroutine addConformalMedia(sgg, media, conformal_media, edge_ratios, face_ratios, contamedia, side_map, type)
          type(SGGFDTDINFO_t), intent(inout) :: sgg
