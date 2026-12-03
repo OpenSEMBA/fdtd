@@ -105,6 +105,7 @@ module Solver_m
       type(EpsMuTimeScale_input_parameters_t) :: EpsMuTimeScale_input_parameters
 
       logical :: parar, everflushed = .false., still_planewave_time
+      logical :: anyObservation = .false. ! true if any rank has observations
 #ifdef CompileWithMTLN
       logical :: mtlnObservationInitialized = .false.
 #endif
@@ -468,7 +469,6 @@ module Solver_m
       
       character(len=bufsize) :: dubuf
       logical :: attinformado = .false.
-      logical :: anyObservation
       integer(kind=4) :: counts(0:MTLN_PROBE_ID)
       integer :: smallFlushSteps, regularFlushSteps
       type(memory_estimate_t) :: memoryEstimate
@@ -677,12 +677,12 @@ module Solver_m
       write(dubuf,*) 'Init Timing...';  call print11(this%control%layoutnumber,dubuf)
       ! Collective on all ranks: thereAre%Observation is rank-local.
       call report_outputs_memory(this%control%layoutnumber, counts)
-      anyObservation = this%thereAre%Observation
+      this%anyObservation = this%thereAre%Observation
 #ifdef CompileWithMPI
-      call MPI_AllReduce(this%thereAre%Observation, anyObservation, 1_4, MPI_LOGICAL, MPI_LOR, SUBCOMM_MPI, ierr)
+      call MPI_AllReduce(this%thereAre%Observation, this%anyObservation, 1_4, MPI_LOGICAL, MPI_LOR, SUBCOMM_MPI, ierr)
 #endif
       call flush_cadence_from_counts(counts, smallFlushSteps, regularFlushSteps)
-      call InitTiming(this%sgg, this%control, this%initialtimestep, anyObservation, smallFlushSteps, regularFlushSteps)
+      call InitTiming(this%sgg, this%control, this%initialtimestep, this%anyObservation, smallFlushSteps, regularFlushSteps)
 
       call estimate_hdf5_workspace_bytes(this%sgg, this%control, hdf5Bytes)
       call check_memory_budget(hdf5Bytes, 'before time stepping')
@@ -1864,7 +1864,7 @@ contains
 
       type(fields_reference_t) :: fieldReference
 
-      logical :: call_timing, l_aux, flushFF
+      logical :: call_timing, flushFF
       integer :: i
       real(kind=rkind) :: pscale_alpha
       character(len=bufsize) :: dubuf
@@ -1914,16 +1914,13 @@ contains
          call this%step()
          call updateAndFlush()
 
+         ! n and n_info are identical on every rank (n_info is set through a global
+         ! reduction inside Timing), so no reduction or barrier is needed here.
          if(this%n >= this%n_info) then
              call_timing=.true.
          else
              call_timing=.false.
          end if
-#ifdef CompileWithMPI
-         l_aux=call_timing
-         call MPI_AllReduce(l_aux, call_timing, 1_4, MPI_LOGICAL, MPI_LOR, MPI_COMM_WORLD, ierr)
-         call MPI_Barrier(MPI_COMM_WORLD,ierr) !050619 included to address stochastic stopflushing problems
-#endif
          
           if (call_timing) then
              call Timing(this%sgg, this%bounds, this%n, this%n_info, this%control%layoutnumber, &
@@ -2045,7 +2042,8 @@ contains
                                   mod(this%n, SMALL_PROBE_BUFFER_SIZE) == 0)
             end if
 #ifdef CompileWithMPI
-            if (this%control%num_procs > 1) call MPI_Barrier(SUBCOMM_MPI, ierr)
+            ! Without observations on any rank there is nothing to synchronize.
+            if (this%control%num_procs > 1 .and. this%anyObservation) call MPI_Barrier(SUBCOMM_MPI, ierr)
 #endif
          end if
          if (this%thereAre%Observation) then
@@ -2114,8 +2112,8 @@ contains
       call this%advanceNodalE()
 
 #ifdef CompileWithMPI
+      ! No global barrier: the halo exchange only involves neighbours and waits on its own requests.
       if (this%control%num_procs>1) then
-         call barrier_timed(SUBCOMM_MPI)
          call FlushMPI_E_Cray
       end if
 #endif
@@ -2151,8 +2149,8 @@ contains
       !I moved it here on 16/10/2012 because the farfield needs to have the correct magnetic fields
       !and I suspect the current Block too, going by the following comment
       !I include an initial flush before entering the loop so that resuming is correct
+      ! No global barrier: the halo exchange only involves neighbours and waits on its own requests.
       if (this%control%num_procs>1) then
-         call barrier_timed(SUBCOMM_MPI)
          call FlushMPI_H_Cray
       end if
       if ((trim(adjustl(this%control%wiresflavor))=='holland') .or. &
