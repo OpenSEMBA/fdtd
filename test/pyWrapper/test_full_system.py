@@ -250,50 +250,105 @@ def test_holland(tmp_path):
     assert np.allclose(expected_i_interp, p["current"], rtol=1e-4, atol=5e-5)
 
 
+_FLOATING_SHORT_MESSAGE = b"touches no wire, conductor or PEC boundary"
+
+
+def _holland_with_short_end(tmp_path):
+    """Holland 1981 wire (z = 7..17 at x = y = 11) with a short termination on its end (z = 17)."""
+    solver = FDTD(
+        input_filename=CASES_FOLDER + "holland/holland1981.fdtd.json",
+        path_to_exe=SEMBA_EXE,
+        run_in_folder=tmp_path,
+    )
+    solver["general"]["numberOfSteps"] = 10
+    solver["materials"].append({"id": 3, "type": "terminal", "terminations": [{"type": "short"}]})
+    solver["materialAssociations"][0]["endTerminalId"] = 3
+    return solver
+
+
+def _add_block_at_wire_end(solver, material):
+    """Adds a 2x2x1 block of the given material whose bottom face holds the wire end."""
+    material["id"] = 4
+    solver["materials"].append(material)
+    solver["mesh"]["elements"].append(
+        {"id": 5, "type": "cell", "intervals": [[[10, 10, 17], [12, 12, 18]]]}
+    )
+    solver["materialAssociations"].append({"materialId": 4, "elementIds": [5]})
+
+
+def _add_second_wire(solver, start, end):
+    coordinates = solver["mesh"]["coordinates"]
+    coordinates.append({"id": 5, "relativePosition": start})
+    coordinates.append({"id": 6, "relativePosition": end})
+    solver["mesh"]["elements"].append({"id": 6, "type": "polyline", "coordinateIds": [5, 6]})
+    solver["materialAssociations"].append(
+        {"name": "second_wire", "materialId": 1, "initialTerminalId": 2, "endTerminalId": 2,
+         "elementIds": [6]}
+    )
+
+
+def _put_wire_end_on_pec_upper_z_boundary(solver):
+    solver["mesh"]["coordinates"][2]["relativePosition"] = [11, 11, 22]
+    boundary = solver["boundary"]
+    pml = boundary.pop("all")
+    for face in ["xLower", "xUpper", "yLower", "yUpper", "zLower"]:
+        boundary[face] = dict(pml)
+    boundary["zUpper"] = {"type": "pec"}
+
+
 @pytest.mark.wires
 @pytest.mark.termination
-@pytest.mark.probes
-def test_holland_short_terminals_match_open_terminals(tmp_path):
-    """Verify short terminal definitions preserve this Holland-case response."""
-    fn = CASES_FOLDER + "holland/holland1981.fdtd.json"
-    number_of_steps = 1000
+def test_floating_short_terminal_is_fatal(tmp_path):
+    """A short termination that touches nothing has nothing to short to and stops the run (#387).
 
-    folder_open = os.path.join(tmp_path, "open_terminals")
-    os.makedirs(folder_open)
-    solver_open = FDTD(
-        input_filename=fn, path_to_exe=SEMBA_EXE, run_in_folder=folder_open
-    )
-    solver_open["general"]["numberOfSteps"] = number_of_steps
-    solver_open.run()
+    Holland (non-MTLN builds) and MTLN wires must behave the same.
+    """
+    solver = _holland_with_short_end(tmp_path)
 
-    probe_open = Probe(_get_solved_probe_folder(solver_open, "mid_point"))
+    with pytest.raises(AssertionError):
+        solver.run()
 
-    folder_short = os.path.join(tmp_path, "short_terminals")
-    os.makedirs(folder_short)
-    solver_short = FDTD(
-        input_filename=fn, path_to_exe=SEMBA_EXE, run_in_folder=folder_short
-    )
-    solver_short["general"]["numberOfSteps"] = number_of_steps
-    solver_short["materials"][1]["terminations"][0]["type"] = "short"
-    solver_short.run()
+    assert _FLOATING_SHORT_MESSAGE in solver.output.stdout
 
-    probe_short = Probe(_get_solved_probe_folder(solver_short, "mid_point"))
 
-    check_values_are_comparable(probe_open["current"].to_numpy())
-    check_values_are_comparable(probe_short["current"].to_numpy())
-    
-    assert np.allclose(
-        probe_open["time"].to_numpy(),
-        probe_short["time"].to_numpy(),
-        rtol=0.0,
-        atol=0.0,
-    )
-    assert np.allclose(
-        probe_open["current"].to_numpy(),
-        probe_short["current"].to_numpy(),
-        rtol=1e-4,
-        atol=5e-5,
-    )
+@pytest.mark.wires
+@pytest.mark.termination
+def test_short_terminal_on_lossless_dielectric_is_fatal(tmp_path):
+    """A lossless dielectric does not ground a wire end, so a short on it is still floating (#387)."""
+    solver = _holland_with_short_end(tmp_path)
+    _add_block_at_wire_end(solver, {"type": "isotropic", "relativePermittivity": 4.0})
+
+    with pytest.raises(AssertionError):
+        solver.run()
+
+    assert _FLOATING_SHORT_MESSAGE in solver.output.stdout
+
+
+@pytest.mark.wires
+@pytest.mark.termination
+@pytest.mark.parametrize(
+    "connect",
+    [
+        pytest.param(lambda s: _add_block_at_wire_end(s, {"type": "pec"}), id="pec_block"),
+        pytest.param(
+            lambda s: _add_block_at_wire_end(
+                s, {"type": "isotropic", "relativePermittivity": 1.0, "electricConductivity": 1e3}
+            ),
+            id="lossy_block",
+        ),
+        pytest.param(_put_wire_end_on_pec_upper_z_boundary, id="pec_boundary"),
+        # The second wire starts at the end position under a different coordinate id.
+        pytest.param(lambda s: _add_second_wire(s, [11, 11, 17], [11, 15, 17]), id="wire_same_position"),
+    ],
+)
+def test_short_terminal_with_contact_runs(tmp_path, connect):
+    """A short termination touching a conductor, a PEC boundary or another wire is accepted (#387)."""
+    solver = _holland_with_short_end(tmp_path)
+    connect(solver)
+
+    solver.run()
+
+    assert _FLOATING_SHORT_MESSAGE not in solver.output.stdout
 
 
 @no_mtln_skip
