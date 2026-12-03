@@ -57,6 +57,7 @@ contains
       logical, intent (inout) :: mibc,SGBC,CLIPREGION,boundwireradius,SGBCDispersive,skindepthpre
       logical, intent (inout) :: createmapvtk
       type(limit_t), dimension(1:6) :: SINPML_fullsize, fullsize
+      type(XYZlimit_t), dimension(1:6) :: global_alloc
       type(SGGFDTDINFO_t), intent(inout) :: sgg
       character(len=BUFSIZE) :: extraSwitches
 
@@ -154,7 +155,15 @@ contains
      allocate(sgg%EShared%elem(1:sgg%EShared%MaxConta))
 
 
-      call buildConformalMedia(this%conformalRegs, conformal_volumes, conformal_surfaces, sgg%alloc)
+      ! Conformal media are built from the global (unsplit) allocation so that every MPI rank
+      ! obtains the same bounding boxes and time-step scaling as a serial run.
+      global_alloc(1:6)%XI = fullsize(1:6)%XI - 1
+      global_alloc(1:6)%XE = fullsize(1:6)%XE + 1
+      global_alloc(1:6)%YI = fullsize(1:6)%YI - 1
+      global_alloc(1:6)%YE = fullsize(1:6)%YE + 1
+      global_alloc(1:6)%ZI = fullsize(1:6)%ZI - 1
+      global_alloc(1:6)%ZE = fullsize(1:6)%ZE + 1
+      call buildConformalMedia(this%conformalRegs, conformal_volumes, conformal_surfaces, global_alloc)
       sgg%dt = changeTimeStepIfConformalNeeded(sgg%dt)
       if (associated(this%conformalRegs%volumes)) then
          volume_side_maps = buildSideMaps(this%conformalRegs%volumes)
