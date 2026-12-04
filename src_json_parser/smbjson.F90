@@ -2445,9 +2445,12 @@ contains
 
    logical function wireEndHasContact(this, elemId, isInitialEnd) result(res)
       ! True when the end of the wire polyline elemId touches something a short termination can
-      ! connect to: another wire (or another vertex of the same wire) at that position, a
-      ! conducting material, or a PEC domain boundary. Holland only grounds wire ends on PEC or
-      ! lossy media, so lossless dielectrics and PMC do not count.
+      ! connect to: another wire sharing its coordinate (or the same coordinate elsewhere in its own
+      ! polyline, a closed loop), a conducting material, or a PEC domain boundary.
+      ! Wires only connect through a shared coordinate id: both the Holland reader and the MTLN
+      ! networks number wire nodes by coordinate id, so wires that merely meet at the same position
+      ! are not connected. Holland only grounds wire ends on PEC or lossy media, so lossless
+      ! dielectrics and PMC do not count.
       class(parser_t) :: this
       integer, intent(in) :: elemId
       logical, intent(in) :: isInitialEnd
@@ -2462,7 +2465,8 @@ contains
          endVertex = size(polyline%coordIds)
       end if
       position = positionOf(polyline%coordIds(endVertex))
-      res = touchesWire(position) .or. touchesConductor(position) .or. isOnPECBoundary(position)
+      res = sharesWireCoordinate(polyline%coordIds(endVertex)) .or. touchesConductor(position) .or. &
+            isOnPECBoundary(position)
 
    contains
 
@@ -2474,23 +2478,17 @@ contains
          position = coordinate%position
       end function
 
-      logical function touchesWire(point)
-         real, dimension(3), intent(in) :: point
+      logical function sharesWireCoordinate(coordId)
+         integer, intent(in) :: coordId
          type(materialAssociation_t), dimension(:), allocatable :: wireMAs
          type(polyline_t) :: other
          logical :: found
          integer :: i, j, k
 
-         touchesWire = .true.
-         ! Another vertex of the same polyline (closed loops), ignoring the segment that starts here.
+         sharesWireCoordinate = .true.
          do k = 1, size(polyline%coordIds)
             if (k == endVertex) cycle
-            if (samePoint(point, positionOf(polyline%coordIds(k)))) return
-         end do
-         do k = 1, size(polyline%coordIds) - 1
-            if (k == endVertex .or. k + 1 == endVertex) cycle
-            if (onSegment(point, positionOf(polyline%coordIds(k)), &
-                          positionOf(polyline%coordIds(k + 1)))) return
+            if (polyline%coordIds(k) == coordId) return
          end do
 
          wireMAs = [this%getMaterialAssociations([J_MAT_TYPE_UNSHIELDED_MULTIWIRE]), &
@@ -2501,10 +2499,10 @@ contains
                if (wireMAs(i)%elementIds(j) == elemId) cycle
                other = this%mesh%getPolyline(wireMAs(i)%elementIds(j), found)
                if (.not. found) cycle
-               if (polylineTouches(other, point)) return
+               if (any(other%coordIds == coordId)) return
             end do
          end do
-         touchesWire = .false.
+         sharesWireCoordinate = .false.
       end function
 
       logical function touchesConductor(point)
