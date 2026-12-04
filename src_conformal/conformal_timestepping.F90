@@ -31,9 +31,33 @@ module conformal_timestepping_m
     type, public :: conformal_fields_t
         type(face_t), dimension(:), allocatable :: faces
         type(edge_t), dimension(:), allocatable :: edges
+        ! Faces on an MPI halo plane are kept as read-only copies of the neighbour's faces:
+        ! they are not advanced here and their state is received every step.
+        logical, dimension(:), allocatable :: face_owned
+        ! Indices into faces exchanged with the MPI neighbours, sorted by face key.
+        integer(kind=4), dimension(:), allocatable :: send_up, recv_up, send_down, recv_down
+    end type
+
+    integer(kind=4), parameter, public :: CONFORMAL_FACE_DROPPED = 0
+    integer(kind=4), parameter, public :: CONFORMAL_FACE_OWNED = 1
+    integer(kind=4), parameter, public :: CONFORMAL_FACE_GHOST = 2
+    integer(kind=4), parameter, public :: CONFORMAL_NO_GHOST_PLANE = -huge(0_4)
+
+    ! z planes whose conformal features this rank advances, indexed by direction
+    ! (EDGE_X..EDGE_Z, FACE_X..FACE_Z), and the halo planes of x/y face ghosts.
+    ! The defaults own everything, which is the serial layout.
+    type, public :: conformal_ownership_t
+        integer(kind=4), dimension(2,3) :: edge_z = reshape([-huge(0_4), huge(0_4), -huge(0_4), huge(0_4), &
+                                                            -huge(0_4), huge(0_4)], [2,3])
+        integer(kind=4), dimension(2,3) :: face_z = reshape([-huge(0_4), huge(0_4), -huge(0_4), huge(0_4), &
+                                                            -huge(0_4), huge(0_4)], [2,3])
+        integer(kind=4) :: ghost_below = CONFORMAL_NO_GHOST_PLANE
+        integer(kind=4) :: ghost_above = CONFORMAL_NO_GHOST_PLANE
     end type
 
     public :: estimate_conformal_memory
+    public :: classifyConformalFace, isOwnedConformalEdge
+    public :: filterConformalFeatures, sortFaceIndicesByKey
 
 contains
 
@@ -77,9 +101,12 @@ contains
                 (int(storage_size(keyTemplate)/8, 8) + 256_8)
     end subroutine estimate_conformal_memory
 
-    subroutine addAdditionalConformalFeatures(conf_maps, conformal_edges)
+    subroutine addAdditionalConformalFeatures(conf_maps, conformal_edges, ownership)
         type(conformal_maps_t), intent(inout) :: conf_maps
         type(edge_t), dimension(:), allocatable, intent(inout) :: conformal_edges
+        ! Under MPI only edges owned by this rank are created; ghost faces also list
+        ! edges that belong to the neighbour.
+        type(conformal_ownership_t), intent(in), optional :: ownership
         type(edge_map_t) :: empty_map
         type(fhash_tbl_t) :: seen
         type(edge_t), dimension(:), allocatable :: aux_conformal_edges
@@ -98,6 +125,9 @@ contains
             edges_on_face = buildEdgesOnFace(face%cell, face%direction)
             do j = 1, size(edges_on_face)
                 if (conf_maps%edge_map%hasKey(edges_on_face(j)%key)) cycle
+                if (present(ownership)) then
+                    if (.not. isOwnedConformalEdge(edges_on_face(j)%key, ownership)) cycle
+                end if
                 call seen%check_key(key(edges_on_face(j)%key), stat)
                 if (stat == 0) cycle
                 call seen%set(key(edges_on_face(j)%key), 1)
@@ -620,5 +650,95 @@ contains
         res = face%ratio/(1.0-face%ratio)
     end function
 
+
+
+    integer(kind=4) function classifyConformalFace(cell, direction, ownership) result(res)
+        integer(kind=4), dimension(3), intent(in) :: cell
+        integer(kind=4), intent(in) :: direction
+        type(conformal_ownership_t), intent(in) :: ownership
+        integer(kind=4) :: k
+        k = cell(3)
+        res = CONFORMAL_FACE_DROPPED
+        if (k >= ownership%face_z(1, direction) .and. k <= ownership%face_z(2, direction)) then
+            res = CONFORMAL_FACE_OWNED
+        else if (direction /= FACE_Z .and. &
+                 (k == ownership%ghost_below .or. k == ownership%ghost_above)) then
+            res = CONFORMAL_FACE_GHOST
+        end if
+    end function
+
+    logical function isOwnedConformalEdge(edge_key, ownership) result(res)
+        integer(kind=4), dimension(4), intent(in) :: edge_key
+        type(conformal_ownership_t), intent(in) :: ownership
+        res = edge_key(3) >= ownership%edge_z(1, edge_key(4)) .and. &
+              edge_key(3) <= ownership%edge_z(2, edge_key(4))
+    end function
+
+    subroutine filterConformalFeatures(fields, ownership)
+        ! Keeps owned edges, and owned and ghost faces, preserving their order so that the
+        ! features built afterwards are the same as in a serial run.
+        type(conformal_fields_t), intent(inout) :: fields
+        type(conformal_ownership_t), intent(in) :: ownership
+        type(face_t), dimension(:), allocatable :: kept_faces
+        type(edge_t), dimension(:), allocatable :: kept_edges
+        integer(kind=4), dimension(:), allocatable :: face_class
+        logical, dimension(:), allocatable :: keep_edge
+        integer(kind=4), dimension(4) :: edge_key
+        integer :: i
+
+        if (.not. allocated(fields%faces)) allocate(fields%faces(0))
+        if (.not. allocated(fields%edges)) allocate(fields%edges(0))
+
+        allocate(face_class(size(fields%faces)))
+        do i = 1, size(fields%faces)
+            face_class(i) = classifyConformalFace(fields%faces(i)%cell, fields%faces(i)%direction, ownership)
+        end do
+        kept_faces = pack(fields%faces, face_class /= CONFORMAL_FACE_DROPPED)
+        fields%face_owned = pack(face_class == CONFORMAL_FACE_OWNED, face_class /= CONFORMAL_FACE_DROPPED)
+        call move_alloc(kept_faces, fields%faces)
+
+        allocate(keep_edge(size(fields%edges)))
+        do i = 1, size(fields%edges)
+            edge_key(1:3) = fields%edges(i)%cell
+            edge_key(4) = fields%edges(i)%direction
+            keep_edge(i) = isOwnedConformalEdge(edge_key, ownership)
+        end do
+        kept_edges = pack(fields%edges, keep_edge)
+        call move_alloc(kept_edges, fields%edges)
+    end subroutine
+
+    subroutine sortFaceIndicesByKey(faces, indices)
+        ! Orders face indices by (direction, z, y, x) so that both sides of an MPI cut
+        ! traverse the shared faces in the same order.
+        type(face_t), dimension(:), intent(in) :: faces
+        integer(kind=4), dimension(:), intent(inout) :: indices
+        integer :: i, j
+        integer(kind=4) :: current
+        do i = 2, size(indices)
+            current = indices(i)
+            j = i - 1
+            do while (j >= 1)
+                if (.not. faceKeyLess(faces(current), faces(indices(j)))) exit
+                indices(j + 1) = indices(j)
+                j = j - 1
+            end do
+            indices(j + 1) = current
+        end do
+    end subroutine
+
+    logical function faceKeyLess(a, b)
+        type(face_t), intent(in) :: a, b
+        integer(kind=4), dimension(4) :: ka, kb
+        integer :: n
+        ka = [a%direction, a%cell(3), a%cell(2), a%cell(1)]
+        kb = [b%direction, b%cell(3), b%cell(2), b%cell(1)]
+        faceKeyLess = .false.
+        do n = 1, 4
+            if (ka(n) /= kb(n)) then
+                faceKeyLess = ka(n) < kb(n)
+                return
+            end if
+        end do
+    end function
 
 end module

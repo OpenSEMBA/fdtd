@@ -63,6 +63,11 @@ module MPIcomm_m
    type(t_databuf_Set_t),save, target :: databuf_SetE
    public FlushMPI_E_Cray,FlushMPI_H_Cray,InitMPI_Cray
    public barrier_timed,wait_requests_timed
+   public exchange_z_neighbours
+
+   interface exchange_z_neighbours
+      module procedure exchange_z_neighbours_real, exchange_z_neighbours_int
+   end interface
 
    public InitExtraFlushMPI_Cray
 
@@ -1448,6 +1453,70 @@ contains
          end if
       end do
    end subroutine wait_requests_timed
+   subroutine exchange_z_neighbours_real(send_up, recv_up, send_down, recv_down, layoutnumber, num_procs, tag)
+   !Sends send_up to rank layoutnumber+1 and send_down to rank layoutnumber-1 and receives their
+   !counterparts. Empty buffers are skipped, so both sides must agree on the sizes beforehand.
+   !Messages travelling up use tag, messages travelling down use tag+1.
+      real(kind=RKIND), dimension(:), contiguous, intent(in) :: send_up, send_down
+      real(kind=RKIND), dimension(:), contiguous, intent(inout) :: recv_up, recv_down
+      integer(kind=4), intent(in) :: layoutnumber, num_procs, tag
+      integer, dimension(4) :: reqs
+      integer :: n, ierr
+      n = 0
+      if (layoutnumber < num_procs - 1) then
+         if (size(recv_up) > 0) then
+            n = n + 1
+            call MPI_IRECV(recv_up, size(recv_up), REALSIZE, layoutnumber + 1, tag + 1, SUBCOMM_MPI, reqs(n), ierr)
+         end if
+         if (size(send_up) > 0) then
+            n = n + 1
+            call MPI_ISEND(send_up, size(send_up), REALSIZE, layoutnumber + 1, tag, SUBCOMM_MPI, reqs(n), ierr)
+         end if
+      end if
+      if (layoutnumber > 0) then
+         if (size(recv_down) > 0) then
+            n = n + 1
+            call MPI_IRECV(recv_down, size(recv_down), REALSIZE, layoutnumber - 1, tag, SUBCOMM_MPI, reqs(n), ierr)
+         end if
+         if (size(send_down) > 0) then
+            n = n + 1
+            call MPI_ISEND(send_down, size(send_down), REALSIZE, layoutnumber - 1, tag + 1, SUBCOMM_MPI, reqs(n), ierr)
+         end if
+      end if
+      if (n > 0) call wait_requests_timed(reqs(1:n))
+   end subroutine exchange_z_neighbours_real
+
+   subroutine exchange_z_neighbours_int(send_up, recv_up, send_down, recv_down, layoutnumber, num_procs, tag)
+   !Integer counterpart of exchange_z_neighbours_real.
+      integer(kind=4), dimension(:), contiguous, intent(in) :: send_up, send_down
+      integer(kind=4), dimension(:), contiguous, intent(inout) :: recv_up, recv_down
+      integer(kind=4), intent(in) :: layoutnumber, num_procs, tag
+      integer, dimension(4) :: reqs
+      integer :: n, ierr
+      n = 0
+      if (layoutnumber < num_procs - 1) then
+         if (size(recv_up) > 0) then
+            n = n + 1
+            call MPI_IRECV(recv_up, size(recv_up), MPI_INTEGER, layoutnumber + 1, tag + 1, SUBCOMM_MPI, reqs(n), ierr)
+         end if
+         if (size(send_up) > 0) then
+            n = n + 1
+            call MPI_ISEND(send_up, size(send_up), MPI_INTEGER, layoutnumber + 1, tag, SUBCOMM_MPI, reqs(n), ierr)
+         end if
+      end if
+      if (layoutnumber > 0) then
+         if (size(recv_down) > 0) then
+            n = n + 1
+            call MPI_IRECV(recv_down, size(recv_down), MPI_INTEGER, layoutnumber - 1, tag, SUBCOMM_MPI, reqs(n), ierr)
+         end if
+         if (size(send_down) > 0) then
+            n = n + 1
+            call MPI_ISEND(send_down, size(send_down), MPI_INTEGER, layoutnumber - 1, tag + 1, SUBCOMM_MPI, reqs(n), ierr)
+         end if
+      end if
+      if (n > 0) call wait_requests_timed(reqs(1:n))
+   end subroutine exchange_z_neighbours_int
+
    subroutine barrier_timed(comm)
    !Barrier with the same timeout as wait_requests_timed.
       integer, intent(in) :: comm
