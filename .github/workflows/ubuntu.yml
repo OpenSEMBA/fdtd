@@ -16,12 +16,12 @@ jobs:
   builds-and-test:
     strategy:
       matrix: 
-        # ubuntu-latest is 26.04, whose HDF5/OpenMPI modules are built with
+        # ubuntu-latest is 26.04, whose OpenMPI modules are built with
         # gfortran 16 and do not match the gcc 11 row. Keep 24.04.
         os: [ubuntu-24.04]
         compiler: [
           {name: 'intel', version: '2026.2'},
-          # Match the HDF5 Fortran ABI used by the Ubuntu packages.
+          # Match the Fortran module version of the Ubuntu OpenMPI packages.
           {name: 'gcc', version: 11}
         ]
         build-type: ["Release"]
@@ -63,11 +63,7 @@ jobs:
 
     - name: Install gcc MPI
       if: matrix.mpi=='ON' && matrix.compiler.name=='gcc'
-      run: sudo apt install libhdf5-openmpi-dev libopenmpi-dev
-
-    - name: Install gcc required hdf5 packages
-      if: matrix.compiler.name=='gcc'
-      run: sudo apt install libhdf5-dev
+      run: sudo apt install libopenmpi-dev
 
     - name: Setup fortran compiler
       uses: fortran-lang/setup-fortran@v1
@@ -75,6 +71,15 @@ jobs:
       with:
         compiler: ${{matrix.compiler.name}}
         version: ${{matrix.compiler.version}}
+
+    # Ubuntu 24.04 only packages HDF5 1.10, so gcc rows build HDF5 2.x with the
+    # compiler selected above. Intel rows use the HDF5 in precompiled_libraries.
+    - name: Build gcc HDF5
+      if: matrix.compiler.name=='gcc'
+      run: |
+        flavour=${{ matrix.mpi == 'ON' && 'parallel' || 'serial' }}
+        scripts/build-hdf5.sh "$flavour" "$RUNNER_TEMP/hdf5"
+        echo "HDF5_CMAKE_ARGS=-DHDF5_ROOT=$RUNNER_TEMP/hdf5" >> "$GITHUB_ENV"
 
     - name: Setup ninja
       uses: seanmiddleditch/gha-setup-ninja@master
@@ -86,7 +91,8 @@ jobs:
           -DCMAKE_BUILD_TYPE=${{matrix.build-type}} \
           -DSEMBA_FDTD_ENABLE_MPI=${{matrix.mpi}} \
           -DSEMBA_FDTD_ENABLE_MTLN=${{matrix.mtln}} \
-          -DSEMBA_FDTD_ENABLE_DOUBLE_PRECISION=${{matrix.double-precision}}
+          -DSEMBA_FDTD_ENABLE_DOUBLE_PRECISION=${{matrix.double-precision}} \
+          ${HDF5_CMAKE_ARGS:-}
         cmake --build build -j
       
     - name: Run ctest
@@ -141,10 +147,17 @@ jobs:
       with:
         submodules: 'recursive'
 
-    - name: Install parallel HDF5
+    - name: Install MPI and Python tools
       run: |
         sudo apt update
-        sudo apt install gfortran-11 libhdf5-openmpi-dev libopenmpi-dev python3-h5py python3-numpy libhdf5-dev
+        sudo apt install gfortran-11 libopenmpi-dev python3-h5py python3-numpy
+
+    - name: Build parallel HDF5
+      env:
+        # The Open MPI wrappers default to the newest installed gcc.
+        OMPI_CC: gcc-11
+        OMPI_FC: gfortran-11
+      run: scripts/build-hdf5.sh parallel "$RUNNER_TEMP/hdf5"
 
     - name: Configure parallel HDF5 output
       run: |
@@ -155,7 +168,7 @@ jobs:
           -DSEMBA_FDTD_ENABLE_MTLN=OFF \
           -DSEMBA_FDTD_ENABLE_TEST=OFF \
           -DXDMF_HDF5_BUILD_TESTING=ON \
-          -DHDF5_ROOT=/usr/lib/x86_64-linux-gnu/hdf5/openmpi
+          -DHDF5_ROOT="$RUNNER_TEMP/hdf5"
 
     - name: Build parallel HDF5 output
       run: cmake --build build -j
