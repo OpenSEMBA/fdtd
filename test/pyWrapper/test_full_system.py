@@ -276,11 +276,19 @@ def _add_block_at_wire_end(solver, material):
     solver["materialAssociations"].append({"materialId": 4, "elementIds": [5]})
 
 
-def _add_second_wire(solver, start, end):
+def _add_second_wire(solver, share_end_coordinate):
+    """Adds a wire from the first wire's end (11, 11, 17) towards +y.
+
+    It starts either on the first wire's own end coordinate (id 3) or on a new coordinate at the
+    same position. Wires only connect through a shared coordinate, as in both wire solvers.
+    """
     coordinates = solver["mesh"]["coordinates"]
-    coordinates.append({"id": 5, "relativePosition": start})
-    coordinates.append({"id": 6, "relativePosition": end})
-    solver["mesh"]["elements"].append({"id": 6, "type": "polyline", "coordinateIds": [5, 6]})
+    start_id = 3
+    if not share_end_coordinate:
+        start_id = 5
+        coordinates.append({"id": 5, "relativePosition": [11, 11, 17]})
+    coordinates.append({"id": 6, "relativePosition": [11, 15, 17]})
+    solver["mesh"]["elements"].append({"id": 6, "type": "polyline", "coordinateIds": [start_id, 6]})
     solver["materialAssociations"].append(
         {"name": "second_wire", "materialId": 1, "initialTerminalId": 2, "endTerminalId": 2,
          "elementIds": [6]}
@@ -326,6 +334,19 @@ def test_short_terminal_on_lossless_dielectric_is_fatal(tmp_path):
 
 @pytest.mark.wires
 @pytest.mark.termination
+def test_short_terminal_on_unconnected_wire_is_fatal(tmp_path):
+    """A wire at the same position under another coordinate is not connected, so the short is floating (#387)."""
+    solver = _holland_with_short_end(tmp_path)
+    _add_second_wire(solver, share_end_coordinate=False)
+
+    with pytest.raises(AssertionError):
+        solver.run()
+
+    assert _FLOATING_SHORT_MESSAGE in solver.output.stdout
+
+
+@pytest.mark.wires
+@pytest.mark.termination
 @pytest.mark.parametrize(
     "connect",
     [
@@ -337,8 +358,7 @@ def test_short_terminal_on_lossless_dielectric_is_fatal(tmp_path):
             id="lossy_block",
         ),
         pytest.param(_put_wire_end_on_pec_upper_z_boundary, id="pec_boundary"),
-        # The second wire starts at the end position under a different coordinate id.
-        pytest.param(lambda s: _add_second_wire(s, [11, 11, 17], [11, 15, 17]), id="wire_same_position"),
+        pytest.param(lambda s: _add_second_wire(s, share_end_coordinate=True), id="wire_shared_coordinate"),
     ],
 )
 def test_short_terminal_with_contact_runs(tmp_path, connect):
