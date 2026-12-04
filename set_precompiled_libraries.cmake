@@ -45,10 +45,24 @@ if (NOT HDF5_FOUND)
 	if(NOT DEFINED HDF5_USE_STATIC_LIBRARIES AND CMAKE_Fortran_COMPILER_ID STREQUAL "IntelLLVM")
 		set(HDF5_USE_STATIC_LIBRARIES TRUE)
 	endif()
-	find_package(HDF5 REQUIRED COMPONENTS Fortran HL)
+	# The C component is requested explicitly: with a parallel HDF5 2.x package,
+	# its configuration only looks for MPI for the requested languages, while
+	# the C library always links MPI::MPI_C.
+	find_package(HDF5 REQUIRED COMPONENTS C Fortran HL)
+	# HDF5 2.x exports HDF5_PROVIDES_PARALLEL instead of HDF5_ENABLE_PARALLEL,
+	# which CMake's FindHDF5 only maps to HDF5_IS_PARALLEL from CMake 4.3.
+	if (NOT HDF5_IS_PARALLEL AND HDF5_PROVIDES_PARALLEL)
+		set(HDF5_IS_PARALLEL TRUE)
+	endif()
 endif()
 if (HDF5_FOUND)
-	message(STATUS "hdf5 found at: ${HDF5_Fortran_INCLUDE_DIRS}")
+	# HDF5 2.x packages leave HDF5_Fortran_INCLUDE_DIRS empty; they provide the
+	# include directories through imported targets.
+	if (HDF5_Fortran_INCLUDE_DIRS)
+		message(STATUS "hdf5 ${HDF5_VERSION} found at: ${HDF5_Fortran_INCLUDE_DIRS}")
+	else()
+		message(STATUS "hdf5 ${HDF5_VERSION} found at: ${HDF5_DIR}")
+	endif()
 	message(STATUS "HDF5_Fortran_COMPILER_EXECUTABLE=${HDF5_Fortran_COMPILER_EXECUTABLE}")
 	message(STATUS "HDF5_Fortran_LIBRARIES=${HDF5_Fortran_LIBRARIES}")
 	message(STATUS "HDF5_IS_PARALLEL=${HDF5_IS_PARALLEL}")
