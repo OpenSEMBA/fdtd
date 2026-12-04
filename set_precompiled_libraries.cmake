@@ -34,7 +34,7 @@ if (NOT HDF5_FOUND)
 			if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU" OR ${CMAKE_Fortran_COMPILER_ID} STREQUAL "NVHPC")
 				# System libraries. Install with sudo apt install libhdf5-dev hdf5-tools
 			elseif(${CMAKE_Fortran_COMPILER_ID} STREQUAL "IntelLLVM")
-				set(HDF5_DIR ${PRECOMPILED_DIR}/linux-intel/hdf5/cmake/)
+				set(HDF5_DIR ${PRECOMPILED_DIR}/linux-intel/hdf5/lib/cmake/hdf5/)
 			endif()
 		elseif(${CMAKE_SYSTEM_NAME} STREQUAL "Windows")
 			if(${CMAKE_Fortran_COMPILER_ID} STREQUAL "IntelLLVM")

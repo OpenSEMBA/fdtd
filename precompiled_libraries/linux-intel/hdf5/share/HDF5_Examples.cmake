@@ -4,12 +4,12 @@
 #
 # This file is part of HDF5.  The full HDF5 copyright notice, including
 # terms governing use, modification, and redistribution, is contained in
-# the COPYING file, which can be found at the root of the source code
+# the LICENSE file, which can be found at the root of the source code
 # distribution tree, or in https://www.hdfgroup.org/licenses.
 # If you do not have access to either file, you may request a copy from
 # help@hdfgroup.org.
 #
-cmake_minimum_required (VERSION 3.18)
+cmake_minimum_required (VERSION 3.26)
 ###############################################################################################################
 # This script will build and run the examples from a folder
 # Execute from a command line:
@@ -42,6 +42,16 @@ if(DEFINED CTEST_SCRIPT_ARG)
   endforeach()
 endif()
 
+if(DEFINED CTEST_VSVERS)
+  if(${CTEST_VSVERS} STREQUAL "64_VS2022") # 64-bit Visual Studio 2022
+    set(CTEST_CMAKE_GENERATOR "Visual Studio 17 2022")
+    set(CMAKE_GENERATOR_ARCHITECTURE "x64")
+  elseif(${VS_VERS} STREQUAL "64_VS2019") # 64-bit Visual Studio 2019
+    set(CTEST_CMAKE_GENERATOR "Visual Studio 16 2019")
+    set(CMAKE_GENERATOR_ARCHITECTURE "x64")
+  endif()
+endif()
+
 ###################################################################
 ### Following Line is one of [Release, RelWithDebInfo, Debug] #####
 set(CTEST_CONFIGURATION_TYPE "$ENV{CMAKE_CONFIG_TYPE}")
@@ -53,9 +63,9 @@ set(ADD_BUILD_OPTIONS "${ADD_BUILD_OPTIONS} -DCTEST_CONFIGURATION_TYPE:STRING=${
 
 if(NOT DEFINED INSTALLDIR)
   if(WIN32)
-    set(INSTALLDIR "\"%ProgramFiles%/HDF_Group/HDF5/1.14.4\"")
+    set(INSTALLDIR "\"%ProgramFiles%/HDF_Group/HDF5/2.3.0\"")
   else()
-    set(INSTALLDIR "/opt/HDF_Group/HDF5/1.14.4")
+    set(INSTALLDIR "/opt/HDF_Group/HDF5/2.3.0")
   endif()
 endif()
 
@@ -72,9 +82,7 @@ endif()
 set(ADD_BUILD_OPTIONS "${ADD_BUILD_OPTIONS} -DSITE:STRING=${CTEST_SITE} -DBUILDNAME:STRING=${CTEST_BUILD_NAME}")
 
 #TAR_SOURCE - name of tarfile
-#if(NOT DEFINED TAR_SOURCE)
-#  set(CTEST_USE_TAR_SOURCE "HDF5Examples-2.0.1-Source")
-#endif()
+#  set(CTEST_USE_TAR_SOURCE "HDF5Examples-2.3.0-Source")
 
 ###############################################################################################################
 set(ADD_BUILD_OPTIONS "${ADD_BUILD_OPTIONS} -DHDF5_ROOT:PATH=${INSTALLDIR}")
@@ -100,13 +108,13 @@ set(ENV{HDF5_PLUGIN_PATH} "${INSTALLDIR}/lib/plugin")
 set(ADD_BUILD_OPTIONS "${ADD_BUILD_OPTIONS} -DHDF5_PACKAGE_NAME:STRING=hdf5")
 ### use a toolchain file (supported everywhere)       ####
 #if(NOT DEFINED CTEST_TOOLCHAIN_FILE)
-#  set(ADD_BUILD_OPTIONS "${ADD_BUILD_OPTIONS} -DCMAKE_TOOLCHAIN_FILE:STRING=")
+#  set(ADD_BUILD_OPTIONS "${ADD_BUILD_OPTIONS} -DCMAKE_TOOLCHAIN_FILE:STRING=${CTEST_SOURCE_DIRECTORY}/config/toolchain/intel.cmake")
 #else()
 #  set(ADD_BUILD_OPTIONS "${ADD_BUILD_OPTIONS} -DCMAKE_TOOLCHAIN_FILE:STRING=${CTEST_TOOLCHAIN_FILE}")
 #endif()
 
 ###############################################################################################################
-# For any comments please contact cdashhelp@hdfgroup.org
+# For any comments please contact help@hdfgroup.org
 #
 ###############################################################################################################
 
