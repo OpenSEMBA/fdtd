@@ -288,14 +288,17 @@ def _read_point_probe_outputs(run_dir: Path):
     return outputs
 
 
-def _assert_point_outputs_match_serial(serial, parallel):
+def _assert_point_outputs_match_serial(serial, parallel, peak_tolerance=None):
     assert set(parallel) == set(serial), sorted(set(parallel) ^ set(serial))
     for name, expected in serial.items():
         got = parallel[name]
         assert got.shape == expected.shape, f"{name}: {got.shape} != {expected.shape}"
         times = got[:, 0]
         assert np.all(np.diff(times) > 0), f"{name}: duplicated or unordered samples"
-        assert np.allclose(got[:, 1], expected[:, 1], rtol=1e-6, atol=1e-12), name
+        if peak_tolerance is None:
+            assert np.allclose(got[:, 1], expected[:, 1], rtol=1e-6, atol=1e-12), name
+        else:
+            assert_allclose_to_peak(got[:, 1], expected[:, 1], peak_tolerance=peak_tolerance, err_msg=name)
 
 
 @no_mpi_skip
@@ -423,7 +426,9 @@ def _assert_conformal_mpi_matches_serial(tmp_path, input_path, case_name, ranks,
     _run_point_probe_case(input_path, parallel_dir, mpi_command=f"mpirun -np {ranks}", flags=flags)
     parallel = _read_conformal_probe_outputs(parallel_dir, case_name)
 
-    _assert_point_outputs_match_serial(serial, parallel)
+    # gcc and ifx builds match the serial run bitwise, but Intel fast-math with per-CPU SVML
+    # dispatch leaves round-off differences (~1e-6 of peak) on some runners; exchange bugs are O(1).
+    _assert_point_outputs_match_serial(serial, parallel, peak_tolerance=1e-5)
 
 
 @no_mpi_skip
