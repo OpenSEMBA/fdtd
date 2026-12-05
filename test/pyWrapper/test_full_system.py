@@ -2578,6 +2578,112 @@ def test_lorentz_res2_s11(tmp_path):
         assert np.all(np.abs((phase - deg + 180.0) % 360.0 - 180.0) < 15.0)
 
 
+def _dispersive_slab_s11(tmp_path, case_name, material, frequencies):
+    """Run a Lorentz slab case with its material replaced and return its S11."""
+    case_folder = Path(CASES_FOLDER) / "lorentz"
+    case = json.loads((case_folder / f"{case_name}.fdtd.json").read_text())
+    material_id = case["materials"][0]["id"]
+    case["materials"] = [{"id": material_id, "name": "slab", **material}]
+    input_path = tmp_path / f"{case_name}.fdtd.json"
+    input_path.write_text(json.dumps(case, indent=2))
+    shutil.copy(case_folder / "gauss.exc", tmp_path)
+
+    solver = FDTD(str(input_path), path_to_exe=SEMBA_EXE)
+    solver.run()
+    probe = Probe(_get_solved_probe_folder(solver, "reflection"))
+    time = probe["time"].to_numpy()
+    field = probe["field"].to_numpy()
+    incident = probe["incident"].to_numpy()
+    s11 = dtft(field - incident, time, frequencies) / dtft(incident, time, frequencies)
+    check_values_are_comparable(s11)
+    return s11
+
+
+def _assert_s11_matches_reference(s11, reference):
+    magnitude = 20.0 * np.log10(np.abs(s11))
+    phase = np.rad2deg(np.angle(s11))
+    for db, deg in (
+        (reference[:, 1], reference[:, 2]),
+        (reference[:, 3], reference[:, 4]),
+    ):
+        assert np.all(np.abs(magnitude - db) < 0.5)
+        assert np.all(np.abs((phase - deg + 180.0) % 360.0 - 180.0) < 15.0)
+
+
+@pytest.mark.dielectric
+@pytest.mark.probes
+def test_drude_plasma_s11(tmp_path):
+    """Verify a Drude slab matches the cold-plasma Lorentz references.
+
+    A Drude medium is a Lorentz medium without restoring force (omega1 = 0),
+    so it must reproduce the lorentz_plasma dgtd and scikit-rf vectors.
+    """
+    reference = np.loadtxt(OUTPUTS_FOLDER + "lorentz_plasma_s11.dat", skiprows=1)
+    material = {
+        "type": "drude",
+        "epsInf": 1.0,
+        "omegaP": 599584916.0,
+        "gamma": 119916983.2,
+    }
+    s11 = _dispersive_slab_s11(tmp_path, "lorentz_plasma", material, reference[:, 0])
+    _assert_s11_matches_reference(s11, reference)
+
+
+@pytest.mark.dielectric
+@pytest.mark.probes
+def test_pole_residue_resonant_s11(tmp_path):
+    """Verify a pole-residue slab matches the resonant Lorentz references.
+
+    The resonant Lorentz medium of lorentz_res2 is written as its s-plane
+    conjugate pole pair: s^2 + gamma*s + omega1^2 = 0, with residues
+    +-omegaP^2 / (p1 - p2).
+    """
+    reference = np.loadtxt(OUTPUTS_FOLDER + "lorentz_res2_s11.dat", skiprows=1)
+    lorentz = json.loads(
+        (Path(CASES_FOLDER) / "lorentz" / "lorentz_res2.fdtd.json").read_text()
+    )["materials"][0]
+    poles = np.roots([1.0, lorentz["gamma"], lorentz["omega1"] ** 2])
+    residues = lorentz["omegaP"] ** 2 / np.array(
+        [poles[0] - poles[1], poles[1] - poles[0]]
+    )
+    material = {
+        "type": "dispersive",
+        "relativePermittivity": {
+            "constant": lorentz["epsInf"],
+            "poles": [[p.real, p.imag] for p in poles],
+            "residues": [[r.real, r.imag] for r in residues],
+        },
+    }
+    s11 = _dispersive_slab_s11(tmp_path, "lorentz_res2", material, reference[:, 0])
+    _assert_s11_matches_reference(s11, reference)
+
+
+@pytest.mark.dielectric
+@pytest.mark.probes
+def test_debye_slab_s11(tmp_path):
+    """Verify a PEC-backed Debye slab against the analytic reflection.
+
+    eps_r(w) = epsInf + deltaEps / (1 + j*w*tau) fills z = 7..9 m in front of
+    the PEC wall, and the probe sits 5 m in front of the slab. The complex
+    S11 must agree within 0.03, which a 5% change of epsInf or deltaEps or
+    a 10% change of tau would exceed.
+    """
+    frequencies = np.loadtxt(OUTPUTS_FOLDER + "lorentz_plasma_s11.dat", skiprows=1)[:, 0]
+    eps_inf, delta_eps, tau = 2.0, 3.0, 1.0 / (2.0 * np.pi * 100e6)
+    material = {"type": "debye", "epsInf": eps_inf, "deltaEps": delta_eps, "tau": tau}
+    s11 = _dispersive_slab_s11(tmp_path, "lorentz_plasma", material, frequencies)
+
+    omega = 2.0 * np.pi * frequencies
+    eps = eps_inf + delta_eps / (1.0 + 1j * omega * tau)
+    eta_0 = np.sqrt(mu_0 / epsilon_0)
+    eta = eta_0 / np.sqrt(eps)
+    slab_thickness, probe_distance = 2.0, 5.0
+    z_in = 1j * eta * np.tan(omega * np.sqrt(eps) / c * slab_thickness)
+    expected = (z_in - eta_0) / (z_in + eta_0) * np.exp(-2j * omega / c * probe_distance)
+
+    assert np.max(np.abs(s11 - expected)) < 0.03
+
+
 @pytest.mark.dielectric
 @pytest.mark.probes
 def test_lorentz_plasma_s11(tmp_path):
