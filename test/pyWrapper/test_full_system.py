@@ -2642,20 +2642,39 @@ def test_pole_residue_resonant_s11(tmp_path):
     lorentz = json.loads(
         (Path(CASES_FOLDER) / "lorentz" / "lorentz_res2.fdtd.json").read_text()
     )["materials"][0]
-    poles = np.roots([1.0, lorentz["gamma"], lorentz["omega1"] ** 2])
-    residues = lorentz["omegaP"] ** 2 / np.array(
-        [poles[0] - poles[1], poles[1] - poles[0]]
-    )
     material = {
         "type": "dispersive",
-        "relativePermittivity": {
-            "constant": lorentz["epsInf"],
-            "poles": [[p.real, p.imag] for p in poles],
-            "residues": [[r.real, r.imag] for r in residues],
-        },
+        "relativePermittivity": _lorentz_pole_residue(
+            lorentz["epsInf"], lorentz["omega1"], lorentz["omegaP"], lorentz["gamma"]
+        ),
     }
     s11 = _dispersive_slab_s11(tmp_path, "lorentz_res2", material, reference[:, 0])
     _assert_s11_matches_reference(s11, reference)
+
+
+def _pec_backed_slab_s11(frequencies, eps_r, mu_r):
+    """Analytic S11 of the lorentz_plasma geometry for a homogeneous slab.
+
+    The slab fills z = 7..9 m in front of the PEC wall and the probe sits 5 m
+    in front of the slab.
+    """
+    omega = 2.0 * np.pi * frequencies
+    eta_0 = np.sqrt(mu_0 / epsilon_0)
+    eta = eta_0 * np.sqrt(mu_r / eps_r)
+    slab_thickness, probe_distance = 2.0, 5.0
+    z_in = 1j * eta * np.tan(omega * np.sqrt(eps_r * mu_r) / c * slab_thickness)
+    return (z_in - eta_0) / (z_in + eta_0) * np.exp(-2j * omega / c * probe_distance)
+
+
+def _lorentz_pole_residue(constant, omega_0, omega_p, gamma):
+    """s-plane pole pair of constant + omega_p^2 / (omega_0^2 - w^2 + j*gamma*w)."""
+    poles = np.roots([1.0, gamma, omega_0**2])
+    residues = omega_p**2 / np.array([poles[0] - poles[1], poles[1] - poles[0]])
+    return {
+        "constant": constant,
+        "poles": [[p.real, p.imag] for p in poles],
+        "residues": [[r.real, r.imag] for r in residues],
+    }
 
 
 @pytest.mark.dielectric
@@ -2663,10 +2682,9 @@ def test_pole_residue_resonant_s11(tmp_path):
 def test_debye_slab_s11(tmp_path):
     """Verify a PEC-backed Debye slab against the analytic reflection.
 
-    eps_r(w) = epsInf + deltaEps / (1 + j*w*tau) fills z = 7..9 m in front of
-    the PEC wall, and the probe sits 5 m in front of the slab. The complex
-    S11 must agree within 0.03, which a 5% change of epsInf or deltaEps or
-    a 10% change of tau would exceed.
+    eps_r(w) = epsInf + deltaEps / (1 + j*w*tau). The complex S11 must agree
+    within 0.03, which a 5% change of epsInf or deltaEps or a 10% change of
+    tau would exceed.
     """
     frequencies = np.loadtxt(OUTPUTS_FOLDER + "lorentz_plasma_s11.dat", skiprows=1)[:, 0]
     eps_inf, delta_eps, tau = 2.0, 3.0, 1.0 / (2.0 * np.pi * 100e6)
@@ -2674,14 +2692,71 @@ def test_debye_slab_s11(tmp_path):
     s11 = _dispersive_slab_s11(tmp_path, "lorentz_plasma", material, frequencies)
 
     omega = 2.0 * np.pi * frequencies
-    eps = eps_inf + delta_eps / (1.0 + 1j * omega * tau)
-    eta_0 = np.sqrt(mu_0 / epsilon_0)
-    eta = eta_0 / np.sqrt(eps)
-    slab_thickness, probe_distance = 2.0, 5.0
-    z_in = 1j * eta * np.tan(omega * np.sqrt(eps) / c * slab_thickness)
-    expected = (z_in - eta_0) / (z_in + eta_0) * np.exp(-2j * omega / c * probe_distance)
+    eps_r = eps_inf + delta_eps / (1.0 + 1j * omega * tau)
+    expected = _pec_backed_slab_s11(frequencies, eps_r, np.ones_like(eps_r))
 
     assert np.max(np.abs(s11 - expected)) < 0.03
+
+
+@pytest.mark.dielectric
+@pytest.mark.probes
+def test_magnetic_lorentz_slab_s11(tmp_path):
+    """Verify a ferrite-like slab with a Lorentz permeability.
+
+    mu_r(w) = 1 + omega_m^2 / (omega_0^2 - w^2 + j*gamma*w) resonates at
+    150 MHz. Up to 300 MHz the complex S11 must agree with the analytic
+    reflection within 0.05, which a 5% change of omega_m, a 3% change of
+    omega_0 or a 20% change of gamma would exceed. Above that the grid
+    resolves the slab too coarsely for this tolerance.
+    """
+    frequencies = np.loadtxt(OUTPUTS_FOLDER + "lorentz_plasma_s11.dat", skiprows=1)[:, 0]
+    frequencies = frequencies[frequencies <= 300e6]
+    omega_0, omega_m, gamma = 2.0 * np.pi * np.array([150e6, 120e6, 30e6])
+    material = {
+        "type": "dispersive",
+        "relativePermeability": _lorentz_pole_residue(1.0, omega_0, omega_m, gamma),
+    }
+    s11 = _dispersive_slab_s11(tmp_path, "lorentz_plasma", material, frequencies)
+
+    omega = 2.0 * np.pi * frequencies
+    mu_r = 1.0 + omega_m**2 / (omega_0**2 - omega**2 + 1j * gamma * omega)
+    expected = _pec_backed_slab_s11(frequencies, np.ones_like(mu_r), mu_r)
+
+    assert np.max(np.abs(s11 - expected)) < 0.05
+
+
+@pytest.mark.dielectric
+@pytest.mark.probes
+def test_electric_and_magnetic_debye_slab_s11(tmp_path):
+    """Verify a slab with Debye permittivity and Debye permeability.
+
+    Both pole sets act in the same medium. The complex S11 must agree with
+    the analytic reflection within 0.035, which dropping either pole or a 5%
+    change of the magnetic relaxation strength would exceed.
+    """
+    frequencies = np.loadtxt(OUTPUTS_FOLDER + "lorentz_plasma_s11.dat", skiprows=1)[:, 0]
+    tau_e, tau_m = 1.0 / (2.0 * np.pi * 100e6), 1.0 / (2.0 * np.pi * 60e6)
+    material = {
+        "type": "dispersive",
+        "relativePermittivity": {
+            "constant": 2.0,
+            "poles": [[-1.0 / tau_e, 0.0]],
+            "residues": [[3.0 / tau_e, 0.0]],
+        },
+        "relativePermeability": {
+            "constant": 1.0,
+            "poles": [[-1.0 / tau_m, 0.0]],
+            "residues": [[1.5 / tau_m, 0.0]],
+        },
+    }
+    s11 = _dispersive_slab_s11(tmp_path, "lorentz_plasma", material, frequencies)
+
+    omega = 2.0 * np.pi * frequencies
+    eps_r = 2.0 + 3.0 / (1.0 + 1j * omega * tau_e)
+    mu_r = 1.0 + 1.5 / (1.0 + 1j * omega * tau_m)
+    expected = _pec_backed_slab_s11(frequencies, eps_r, mu_r)
+
+    assert np.max(np.abs(s11 - expected)) < 0.035
 
 
 @pytest.mark.dielectric

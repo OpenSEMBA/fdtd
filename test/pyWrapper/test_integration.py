@@ -2156,35 +2156,56 @@ def _pole_residue(poles, residues, **extra):
         ({"type": "drude", "omegaP": 6.0e8, "gamma": 0.0}, "Drude material 3: gamma must be > 0."),
         (
             _pole_residue([[1.0e9, 0.0]], [[1.0e9, 0.0]]),
-            "Dispersive material 3: poles must have a non-positive real part.",
+            "Dispersive material 3: relativePermittivity: poles must have a non-positive real part.",
         ),
         (
             _pole_residue([[-1.0e8, 1.0e9]], [[1.0e8, 0.0]]),
-            "Dispersive material 3: complex poles must be listed with their conjugate pole and residue.",
+            "Dispersive material 3: relativePermittivity: complex poles must be listed with their "
+            "conjugate pole and residue.",
         ),
         (
             _pole_residue([[-1.0e8, 1.0e9], [-1.0e8, -1.0e9]], [[1.0e8, 1.0e8], [1.0e8, 1.0e8]]),
-            "Dispersive material 3: complex poles must be listed with their conjugate pole and residue.",
+            "Dispersive material 3: relativePermittivity: complex poles must be listed with their "
+            "conjugate pole and residue.",
         ),
         (
             _pole_residue([[-1.0e9, 0.0]], [[1.0e9, 1.0e8]]),
-            "Dispersive material 3: real poles must have real residues.",
+            "Dispersive material 3: relativePermittivity: real poles must have real residues.",
         ),
         (
             _pole_residue([[-1.0e9, 0.0]], []),
-            "Dispersive material 3: poles and residues must have the same length.",
+            "Dispersive material 3: relativePermittivity: poles and residues must have the same length.",
+        ),
+        (
+            {"type": "dispersive", "relativePermittivity": {"poles": [[-1.0e9, 0.0]]}},
+            "Dispersive material 3: relativePermittivity: residues not found.",
         ),
         (
             _pole_residue([[-1.0e9, 0.0, 1.0]], [[1.0e9, 0.0]]),
-            "Dispersive material 3: poles entries must be [re, im] pairs.",
+            "Dispersive material 3: relativePermittivity: poles entries must be [re, im] pairs.",
         ),
         (
-            _pole_residue(
-                [[-1.0e9, 0.0]],
-                [[1.0e9, 0.0]],
-                relativePermeability={"poles": [], "residues": []},
-            ),
-            "Dispersive material 3: relativePermeability is not supported yet.",
+            {"type": "dispersive"},
+            "Dispersive material 3: relativePermittivity or relativePermeability is required.",
+        ),
+        (
+            {
+                "type": "dispersive",
+                "relativePermittivity": {"constant": 2.0},
+                "relativePermeability": {"constant": 2.0},
+            },
+            "Dispersive material 3: at least one pole is required.",
+        ),
+        (
+            {
+                "type": "dispersive",
+                "relativePermeability": {"poles": [[1.0e9, 0.0]], "residues": [[1.0e9, 0.0]]},
+            },
+            "Dispersive material 3: relativePermeability: poles must have a non-positive real part.",
+        ),
+        (
+            {"type": "dispersive", "relativePermeability": {"constant": 0.5, "poles": [], "residues": []}},
+            "Dispersive material 3: relativePermeability: constant must be >= 1.",
         ),
     ],
     ids=[
@@ -2196,8 +2217,12 @@ def _pole_residue(poles, residues, **extra):
         "non_conjugate_residues",
         "real_pole_complex_residue",
         "length_mismatch",
+        "missing_residues",
         "malformed_pair",
-        "magnetic_dispersion",
+        "no_constitutive_parameter",
+        "no_poles",
+        "unstable_magnetic_pole",
+        "magnetic_constant_below_one",
     ],
 )
 def test_invalid_dispersive_material_is_rejected(tmp_path, material, message):
