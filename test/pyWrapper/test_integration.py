@@ -2237,3 +2237,28 @@ def test_invalid_dispersive_material_is_rejected(tmp_path, material, message):
         solver.run()
 
     assert message.encode() in solver.output.stdout + solver.output.stderr
+
+
+@pytest.mark.dielectric
+def test_fitted_dispersive_material_is_accepted(tmp_path):
+    """A material written by tools/dispersive_fit runs in the solver."""
+    import importlib.util
+
+    script = Path(__file__).resolve().parents[2] / "tools" / "dispersive_fit" / "dispersive_fit.py"
+    spec = importlib.util.spec_from_file_location("dispersive_fit", script)
+    dispersive_fit = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(dispersive_fit)
+
+    permittivity = dispersive_fit.djordjevic_sarkar_pole_residue(4.3, 0.02, 1e9, f_min=1e7, f_max=1e10)
+    material = dispersive_fit.material_json("fr4", 3, permittivity=permittivity)
+
+    case = json.loads(Path(_DISPERSIVE_EXAMPLE).read_text())
+    case["general"]["numberOfSteps"] = 200
+    case["materials"] = [m for m in case["materials"] if m["id"] != 3] + [material]
+    input_path = tmp_path / "fitted_dispersive.fdtd.json"
+    input_path.write_text(json.dumps(case, indent=2))
+
+    solver = FDTD(input_filename=str(input_path), path_to_exe=SEMBA_EXE)
+    solver.run()
+    assert solver.hasFinishedSuccessfully()
+    assert len(material["relativePermittivity"]["poles"]) > 1
