@@ -306,3 +306,68 @@ def set_steps(case: str | Path, steps: int) -> None:
     data = json.load(open(case))
     data["general"]["numberOfSteps"] = steps
     json.dump(data, open(case, "w"))
+
+
+# Slab of the lorentz_plasma case (z = 700..900 cells) made dispersive in both
+# the permittivity and the permeability. The pulse is inside the slab around
+# step 2000, so a checkpoint there carries active pole currents.
+DISPERSIVE_SLAB_CHECKPOINT_STEP = 2000
+DISPERSIVE_SLAB_FINAL_STEP = 8000
+DISPERSIVE_SLAB_PROBE_PLANES = (795, 805)
+
+
+def stage_dispersive_slab_case(folder: Path) -> Path:
+    """Copy lorentz_plasma with an electric and magnetic Debye slab and probes inside it."""
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    case_folder = Path(CASES_FOLDER) / "lorentz"
+    shutil.copy(case_folder / "gauss.exc", folder)
+    case = json.loads((case_folder / "lorentz_plasma.fdtd.json").read_text())
+    case["general"]["numberOfSteps"] = DISPERSIVE_SLAB_FINAL_STEP
+
+    tau_e = 1.0 / (2.0 * np.pi * 100e6)
+    tau_m = 1.0 / (2.0 * np.pi * 60e6)
+    case["materials"] = [
+        {
+            "id": case["materials"][0]["id"],
+            "name": "slab",
+            "type": "dispersive",
+            "relativePermittivity": {
+                "constant": 2.0,
+                "poles": [[-1.0 / tau_e, 0.0]],
+                "residues": [[3.0 / tau_e, 0.0]],
+            },
+            "relativePermeability": {
+                "constant": 1.0,
+                "poles": [[-1.0 / tau_m, 0.0]],
+                "residues": [[1.5 / tau_m, 0.0]],
+            },
+        }
+    ]
+
+    mesh = case["mesh"]
+    for z in DISPERSIVE_SLAB_PROBE_PLANES:
+        # Ids chosen not to clash with those of the shipped case.
+        mesh["coordinates"].append({"id": 100 + z, "relativePosition": [1, 1, z]})
+        mesh["elements"].append({"id": 100 + z, "type": "node", "coordinateIds": [100 + z]})
+        for field, direction in (("electric", "x"), ("magnetic", "y")):
+            case["probes"].append(
+                {
+                    "name": f"slab_{z}_{field}",
+                    "type": "point",
+                    "field": field,
+                    "elementIds": [100 + z],
+                    "directions": [direction],
+                    "domain": {"type": "time"},
+                }
+            )
+
+    input_path = folder / "dispersive_slab.fdtd.json"
+    input_path.write_text(json.dumps(case, indent=2))
+    return input_path
+
+
+def dispersive_slab_probe_files(folder: Path) -> list[Path]:
+    files = sorted(Path(folder).glob("dispersive_slab.fdtd_*_tm.dat"))
+    assert len(files) == 1 + 2 * len(DISPERSIVE_SLAB_PROBE_PLANES), files
+    return files
