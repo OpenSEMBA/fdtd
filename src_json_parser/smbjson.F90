@@ -1222,7 +1222,8 @@ contains
       type(coords_t), dimension(:), pointer :: cs
       integer :: nVols, nSurfs, nLins
 
-      mAs = this%getMaterialAssociations([J_MAT_TYPE_LORENTZ])
+      mAs = this%getMaterialAssociations([character(len=16) :: &
+         J_MAT_TYPE_LORENTZ, J_MAT_TYPE_DRUDE, J_MAT_TYPE_DEBYE, J_MAT_TYPE_DISPERSIVE])
 
       ! One dispersive entry per material association and cell type, so a
       ! material can cover volumes, surfaces and lines at the same time.
@@ -1272,7 +1273,7 @@ contains
             call this%matAssToCoords(cs, mAs(k), cellType)
             if (size(cs) > 0) then
                e = e + 1
-               entries(e) = readLorentz(mAs(k), cellType)
+               entries(e) = readEntry(mAs(k), cellType)
                res%n_c_max = max(res%n_c_max, entries(e)%n_c)
             end if
             deallocate(cs)
@@ -1280,56 +1281,101 @@ contains
          end do
       end subroutine
 
-      function readLorentz(mA, cellType) result(res)
+      function readEntry(mA, cellType) result(res)
          type(materialAssociation_t), intent(in) :: mA
          integer, intent(in) :: cellType
          type(FreqDepenMaterial_t) :: res
          type(json_value_ptr_t) :: matPtr
-         real(kind=RKIND) :: epsInf, omegaP, omega1, gamma
-         real(kind=RKIND) :: omegaD2
-         complex(kind=CKIND) :: d, pole1, pole2, residue1, residue2
-         logical :: found
-         character(len=BUFSIZE) :: errorMsg
 
          matPtr = this%matTable%getId(mA%materialId)
 
          call this%matAssToCoords(res%c, mA, cellType)
          res%n_c = size(res%c)
 
-         epsInf = this%getRealAt(matPtr%p, J_MAT_LORENTZ_EPS_INF, default=1.0_RKIND)
-         omegaP = this%getRealAt(matPtr%p, J_MAT_LORENTZ_OMEGA_P, found)
-         if (.not. found) then
-            write(errorMsg, '(a,i0,a)') 'Lorentz material ', mA%materialId, ': omegaP not found.'
-            call log_msg(LOG_ERROR, 'SMBJSON', errorMsg)
-         end if
-         omega1 = this%getRealAt(matPtr%p, J_MAT_LORENTZ_OMEGA_1, default=0.0_RKIND)
-         gamma = this%getRealAt(matPtr%p, J_MAT_LORENTZ_GAMMA, found)
-         if (.not. found) then
-            write(errorMsg, '(a,i0,a)') 'Lorentz material ', mA%materialId, ': gamma not found.'
-            call log_msg(LOG_ERROR, 'SMBJSON', errorMsg)
-         end if
-         if (epsInf < 1.0_RKIND) then
-            write(errorMsg, '(a,i0,a)') 'Lorentz material ', mA%materialId, ': epsInf must be >= 1.'
-            call log_msg(LOG_ERROR, 'SMBJSON', errorMsg)
-         end if
-         if (omegaP <= 0.0_RKIND) then
-            write(errorMsg, '(a,i0,a)') 'Lorentz material ', mA%materialId, ': omegaP must be > 0.'
-            call log_msg(LOG_ERROR, 'SMBJSON', errorMsg)
-         end if
-         if (omega1 < 0.0_RKIND) then
-            write(errorMsg, '(a,i0,a)') 'Lorentz material ', mA%materialId, ': omega1 must be >= 0.'
-            call log_msg(LOG_ERROR, 'SMBJSON', errorMsg)
-         end if
-         if (gamma < 0.0_RKIND) then
-            write(errorMsg, '(a,i0,a)') 'Lorentz material ', mA%materialId, ': gamma must be >= 0.'
-            call log_msg(LOG_ERROR, 'SMBJSON', errorMsg)
-         end if
-
-         ! Constitutive background in absolute units.
-         res%eps11 = epsInf * EPSILON_VACUUM
+         ! Constitutive background in absolute units; each model sets eps11.
          res%mu11 = MU_VACUUM
          res%sigma11 = 0.0_RKIND
          res%sigmam11 = 0.0_RKIND
+
+         select case (trim(mA%matAssType))
+         case (J_MAT_TYPE_LORENTZ)
+            call readLorentz(res, matPtr%p, mA%materialId)
+         case (J_MAT_TYPE_DRUDE)
+            call readDrude(res, matPtr%p, mA%materialId)
+         case (J_MAT_TYPE_DEBYE)
+            call readDebye(res, matPtr%p, mA%materialId)
+         case (J_MAT_TYPE_DISPERSIVE)
+            call readPoleResidue(res, matPtr%p, mA%materialId)
+         end select
+      end function
+
+      subroutine reportInvalid(materialName, materialId, message)
+         character(len=*), intent(in) :: materialName, message
+         integer, intent(in) :: materialId
+         character(len=BUFSIZE) :: errorMsg
+
+         write(errorMsg, '(a,a,i0,a,a)') materialName, ' material ', materialId, ': ', message
+         call log_msg(LOG_ERROR, 'SMBJSON', errorMsg)
+      end subroutine
+
+      real(kind=RKIND) function readRequiredReal(material, path, materialName, materialId) result(value)
+         type(json_value), pointer :: material
+         character(len=*), intent(in) :: path, materialName
+         integer, intent(in) :: materialId
+         logical :: found
+
+         value = this%getRealAt(material, path, found)
+         if (.not. found) then
+            call reportInvalid(materialName, materialId, path//' not found.')
+            value = 0.0_RKIND
+         end if
+      end function
+
+      subroutine readLorentz(res, material, materialId)
+         type(FreqDepenMaterial_t), intent(inout) :: res
+         type(json_value), pointer :: material
+         integer, intent(in) :: materialId
+         real(kind=RKIND) :: epsInf, omegaP, omega1, gamma
+
+         epsInf = this%getRealAt(material, J_MAT_LORENTZ_EPS_INF, default=1.0_RKIND)
+         omegaP = readRequiredReal(material, J_MAT_LORENTZ_OMEGA_P, 'Lorentz', materialId)
+         omega1 = this%getRealAt(material, J_MAT_LORENTZ_OMEGA_1, default=0.0_RKIND)
+         gamma = readRequiredReal(material, J_MAT_LORENTZ_GAMMA, 'Lorentz', materialId)
+         if (omega1 < 0.0_RKIND) call reportInvalid('Lorentz', materialId, 'omega1 must be >= 0.')
+         if (gamma < 0.0_RKIND) call reportInvalid('Lorentz', materialId, 'gamma must be >= 0.')
+         call setLorentzPair(res, epsInf, omegaP, omega1, gamma, 'Lorentz', materialId)
+      end subroutine
+
+      subroutine readDrude(res, material, materialId)
+         ! eps_r(w) = epsInf - omegaP^2 / (w^2 - j*gamma*w), the Lorentz
+         ! model without restoring force (omega1 = 0).
+         type(FreqDepenMaterial_t), intent(inout) :: res
+         type(json_value), pointer :: material
+         integer, intent(in) :: materialId
+         real(kind=RKIND) :: epsInf, omegaP, gamma
+
+         epsInf = this%getRealAt(material, J_MAT_LORENTZ_EPS_INF, default=1.0_RKIND)
+         omegaP = readRequiredReal(material, J_MAT_LORENTZ_OMEGA_P, 'Drude', materialId)
+         gamma = readRequiredReal(material, J_MAT_LORENTZ_GAMMA, 'Drude', materialId)
+         if (gamma <= 0.0_RKIND) then
+            ! gamma = 0 would give a double pole at w = 0.
+            call reportInvalid('Drude', materialId, 'gamma must be > 0.')
+            return
+         end if
+         call setLorentzPair(res, epsInf, omegaP, 0.0_RKIND, gamma, 'Drude', materialId)
+      end subroutine
+
+      subroutine setLorentzPair(res, epsInf, omegaP, omega1, gamma, materialName, materialId)
+         type(FreqDepenMaterial_t), intent(inout) :: res
+         real(kind=RKIND), intent(in) :: epsInf, omegaP, omega1, gamma
+         character(len=*), intent(in) :: materialName
+         integer, intent(in) :: materialId
+         real(kind=RKIND) :: omegaD2
+         complex(kind=CKIND) :: d, pole1, pole2
+
+         if (epsInf < 1.0_RKIND) call reportInvalid(materialName, materialId, 'epsInf must be >= 1.')
+         if (omegaP <= 0.0_RKIND) call reportInvalid(materialName, materialId, 'omegaP must be > 0.')
+         res%eps11 = epsInf * EPSILON_VACUUM
 
          ! Single-pole Lorentz pair. In relative units the pole is
          !   eps_r(w) = epsInf + omegaP^2 / (omega1^2 - w^2 + j*gamma*w)
@@ -1349,19 +1395,170 @@ contains
          pole1 = cmplx(gamma / 2.0_RKIND, 0.0_RKIND, CKIND) + cmplx(0.0_RKIND, 1.0_RKIND, CKIND) * d
          pole2 = cmplx(gamma / 2.0_RKIND, 0.0_RKIND, CKIND) - cmplx(0.0_RKIND, 1.0_RKIND, CKIND) * d
          if (abs(pole2 - pole1) <= tiny(1.0_RKIND)) then
-            write(errorMsg, '(a,i0,a)') 'Lorentz material ', mA%materialId, &
-               ': double pole (omega1 = 0 and gamma = 0) is unsupported.'
-            call log_msg(LOG_ERROR, 'SMBJSON', errorMsg)
+            call reportInvalid(materialName, materialId, &
+               'double pole (omega1 = 0 and gamma = 0) is unsupported.')
+            return
          end if
-         residue1 = EPSILON_VACUUM * omegaP**2 / (pole2 - pole1)
-         residue2 = EPSILON_VACUUM * omegaP**2 / (pole1 - pole2)
 
          res%K11 = 2
          allocate(res%a11(2), res%b11(2))
-         res%a11(1) = residue1
+         res%a11(1) = EPSILON_VACUUM * omegaP**2 / (pole2 - pole1)
          res%b11(1) = pole1
-         res%a11(2) = residue2
+         res%a11(2) = EPSILON_VACUUM * omegaP**2 / (pole1 - pole2)
          res%b11(2) = pole2
+      end subroutine
+
+      subroutine readDebye(res, material, materialId)
+         ! eps_r(w) = epsInf + deltaEps / (1 + j*w*tau)
+         !          = epsInf + (deltaEps/tau) / (j*w + 1/tau).
+         type(FreqDepenMaterial_t), intent(inout) :: res
+         type(json_value), pointer :: material
+         integer, intent(in) :: materialId
+         real(kind=RKIND) :: epsInf, deltaEps, tau
+
+         epsInf = this%getRealAt(material, J_MAT_LORENTZ_EPS_INF, default=1.0_RKIND)
+         deltaEps = readRequiredReal(material, J_MAT_DEBYE_DELTA_EPS, 'Debye', materialId)
+         tau = readRequiredReal(material, J_MAT_DEBYE_TAU, 'Debye', materialId)
+         if (epsInf < 1.0_RKIND) call reportInvalid('Debye', materialId, 'epsInf must be >= 1.')
+         if (deltaEps <= 0.0_RKIND) call reportInvalid('Debye', materialId, 'deltaEps must be > 0.')
+         if (tau <= 0.0_RKIND) then
+            call reportInvalid('Debye', materialId, 'tau must be > 0.')
+            return
+         end if
+         res%eps11 = epsInf * EPSILON_VACUUM
+
+         res%K11 = 1
+         allocate(res%a11(1), res%b11(1))
+         res%a11(1) = cmplx(EPSILON_VACUUM * deltaEps / tau, 0.0_RKIND, CKIND)
+         res%b11(1) = cmplx(1.0_RKIND / tau, 0.0_RKIND, CKIND)
+      end subroutine
+
+      subroutine readPoleResidue(res, material, materialId)
+         ! eps_r(w) = constant + sum_k residue_k / (j*w - pole_k), with the
+         ! poles in the s-plane. The solver stores b_k = -pole_k and
+         ! a_k = EPSILON_VACUUM * residue_k.
+         type(FreqDepenMaterial_t), intent(inout) :: res
+         type(json_value), pointer :: material
+         integer, intent(in) :: materialId
+         type(json_value), pointer :: permittivity
+         complex(kind=CKIND), dimension(:), allocatable :: poles, residues
+         real(kind=RKIND) :: constant
+         logical :: found, valid
+         integer :: k
+
+         if (this%existsAt(material, J_MAT_DISPERSIVE_PERMEABILITY)) then
+            call reportInvalid('Dispersive', materialId, &
+               J_MAT_DISPERSIVE_PERMEABILITY//' is not supported yet.')
+         end if
+         call this%core%get(material, J_MAT_DISPERSIVE_PERMITTIVITY, permittivity, found)
+         if (.not. found) then
+            call reportInvalid('Dispersive', materialId, J_MAT_DISPERSIVE_PERMITTIVITY//' not found.')
+            return
+         end if
+
+         constant = this%getRealAt(permittivity, J_MAT_DISPERSIVE_CONSTANT, default=1.0_RKIND)
+         if (constant < 1.0_RKIND) call reportInvalid('Dispersive', materialId, 'constant must be >= 1.')
+         res%eps11 = constant * EPSILON_VACUUM
+
+         valid = readComplexList(permittivity, J_MAT_DISPERSIVE_POLES, materialId, poles)
+         valid = readComplexList(permittivity, J_MAT_DISPERSIVE_RESIDUES, materialId, residues) .and. valid
+         if (.not. valid) return
+         if (size(poles) == 0) then
+            call reportInvalid('Dispersive', materialId, 'at least one pole is required.')
+            return
+         end if
+         if (size(poles) /= size(residues)) then
+            call reportInvalid('Dispersive', materialId, 'poles and residues must have the same length.')
+            return
+         end if
+         if (.not. poleResidueIsValid(poles, residues, materialId)) return
+
+         res%K11 = size(poles)
+         allocate(res%a11(res%K11), res%b11(res%K11))
+         do k = 1, res%K11
+            res%a11(k) = EPSILON_VACUUM * residues(k)
+            res%b11(k) = -poles(k)
+         end do
+      end subroutine
+
+      logical function readComplexList(place, path, materialId, values) result(valid)
+         ! Reads a list of complex numbers written as [re, im] pairs.
+         type(json_value), pointer :: place
+         character(len=*), intent(in) :: path
+         integer, intent(in) :: materialId
+         complex(kind=CKIND), dimension(:), allocatable, intent(out) :: values
+         type(json_value), pointer :: list, item
+         real(kind=RKIND), dimension(:), allocatable :: pair
+         logical :: found
+         integer :: k
+
+         valid = .false.
+         allocate(values(0))
+         call this%core%get(place, path, list, found)
+         if (.not. found) then
+            call reportInvalid('Dispersive', materialId, path//' not found.')
+            return
+         end if
+         deallocate(values)
+         allocate(values(this%core%count(list)))
+         do k = 1, size(values)
+            call this%core%get_child(list, k, item)
+            call this%core%get(item, pair)
+            if (this%core%failed() .or. .not. allocated(pair)) then
+               call this%core%clear_exceptions()
+               call reportInvalid('Dispersive', materialId, path//' entries must be [re, im] pairs.')
+               return
+            end if
+            if (size(pair) /= 2) then
+               call reportInvalid('Dispersive', materialId, path//' entries must be [re, im] pairs.')
+               return
+            end if
+            values(k) = cmplx(pair(1), pair(2), CKIND)
+         end do
+         valid = .true.
+      end function
+
+      logical function poleResidueIsValid(poles, residues, materialId) result(valid)
+         ! Poles must be stable, and the impulse response real: complex
+         ! poles appear in explicit conjugate pairs with conjugate residues,
+         ! and real poles have real residues.
+         complex(kind=CKIND), dimension(:), intent(in) :: poles, residues
+         integer, intent(in) :: materialId
+         real(kind=RKIND), parameter :: TOLERANCE = 1.0e-6_RKIND
+         integer :: k, m
+         logical :: paired
+
+         valid = .true.
+         do k = 1, size(poles)
+            if (real(poles(k)) > 0.0_RKIND) then
+               call reportInvalid('Dispersive', materialId, 'poles must have a non-positive real part.')
+               valid = .false.
+               return
+            end if
+            if (abs(aimag(poles(k))) <= TOLERANCE * abs(poles(k))) then
+               if (abs(aimag(residues(k))) > TOLERANCE * abs(residues(k))) then
+                  call reportInvalid('Dispersive', materialId, 'real poles must have real residues.')
+                  valid = .false.
+                  return
+               end if
+               cycle
+            end if
+            paired = .false.
+            do m = 1, size(poles)
+               if (m == k) cycle
+               if (abs(poles(m) - conjg(poles(k))) <= TOLERANCE * abs(poles(k)) .and. &
+                   abs(residues(m) - conjg(residues(k))) <= TOLERANCE * abs(residues(k))) then
+                  paired = .true.
+                  exit
+               end if
+            end do
+            if (.not. paired) then
+               call reportInvalid('Dispersive', materialId, &
+                  'complex poles must be listed with their conjugate pole and residue.')
+               valid = .false.
+               return
+            end if
+         end do
       end function
    end function
 
