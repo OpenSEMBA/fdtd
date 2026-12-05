@@ -467,3 +467,30 @@ def test_conformal_corner_mpi_runs(tmp_path):
     input_path.write_text(json.dumps(case, indent=2))
     run_dir = tmp_path / "mpi_2"
     _run_point_probe_case(input_path, run_dir, mpi_command="mpirun -np 2")
+
+
+@no_mpi_skip
+@pytest.mark.mpi
+@pytest.mark.dielectric
+@pytest.mark.probes
+def test_dispersive_slab_across_mpi_cut_matches_serial(tmp_path):
+    """A slab with electric and magnetic poles cut by the MPI split must match serial.
+
+    -force pins the cut at z=800, inside the slab, and the slab probes sit
+    five cells below and above it.
+    """
+    serial = stage_dispersive_slab_case(tmp_path / "serial")
+    FDTD(input_filename=str(serial), path_to_exe=SEMBA_EXE).run()
+    parallel = stage_dispersive_slab_case(tmp_path / "mpi_2")
+    FDTD(
+        input_filename=str(parallel),
+        path_to_exe=SEMBA_EXE,
+        mpi_command="mpirun -np 2",
+        flags=["-force", "800"],
+    ).run()
+
+    for expected in dispersive_slab_probe_files(serial.parent):
+        got = np.loadtxt(parallel.parent / expected.name, skiprows=1)
+        reference = np.loadtxt(expected, skiprows=1)
+        np.testing.assert_allclose(got[:, 0], reference[:, 0], err_msg=expected.name)
+        assert_allclose_to_peak(got[:, 1], reference[:, 1], peak_tolerance=1e-5, err_msg=expected.name)

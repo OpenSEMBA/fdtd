@@ -311,3 +311,48 @@ def test_resume_planewave_sphere_with_farfield_point_probe_and_movies_matches_un
         resumed_h5 = interrupted / movie.name / f"{movie.name}.h5"
         assert resumed_h5.is_file()
         _assert_resumed_frames_match_reference(resumed_h5, movie / f"{movie.name}.h5")
+
+
+def _run_dispersive_slab(folder: Path, *steps: int, mpi_procs: int | None = None, flags=()) -> Path:
+    """Run the dispersive slab to the first step, then resume it to each later step."""
+    case = str(stage_dispersive_slab_case(folder))
+    # A run that ends normally with -flush writes the restart fields.
+    _fdtd(case, ["-n", str(steps[0]), "-flush", "1", *flags], mpi_procs).run()
+    for step in steps[1:]:
+        _fdtd(case, ["-r", "-n", str(step), "-flush", "1", *flags], mpi_procs).run()
+    return folder
+
+
+@pytest.mark.dielectric
+def test_resume_with_dispersive_media_matches_uninterrupted(tmp_path: Path) -> None:
+    """Restarting inside a dispersive slab must restore its pole currents.
+
+    The checkpoint falls while the pulse crosses a slab with Debye
+    permittivity and Debye permeability, so losing the electric or magnetic
+    pole currents would change every later sample.
+    """
+    reference = _run_dispersive_slab(tmp_path / "reference", DISPERSIVE_SLAB_FINAL_STEP)
+    resumed = _run_dispersive_slab(
+        tmp_path / "resumed", DISPERSIVE_SLAB_CHECKPOINT_STEP, DISPERSIVE_SLAB_FINAL_STEP
+    )
+
+    for expected in dispersive_slab_probe_files(reference):
+        _assert_probe_file_close(expected, resumed / expected.name)
+
+
+@no_mpi_skip
+@pytest.mark.mpi
+@pytest.mark.dielectric
+def test_mpi_resume_with_dispersive_media_matches_serial(tmp_path: Path) -> None:
+    """A 2-rank run cut inside the dispersive slab and resumed must match serial."""
+    reference = _run_dispersive_slab(tmp_path / "serial", DISPERSIVE_SLAB_FINAL_STEP)
+    resumed = _run_dispersive_slab(
+        tmp_path / "mpi_2",
+        DISPERSIVE_SLAB_CHECKPOINT_STEP,
+        DISPERSIVE_SLAB_FINAL_STEP,
+        mpi_procs=2,
+        flags=["-force", "800"],
+    )
+
+    for expected in dispersive_slab_probe_files(reference):
+        _assert_probe_file_close(expected, resumed / expected.name)
