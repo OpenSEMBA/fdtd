@@ -799,6 +799,71 @@ def test_planewave_in_box(tmp_path):
 
 @pytest.mark.planewave
 @pytest.mark.probes
+def test_planewave_x_direction_minus_y_polarization(tmp_path):
+    """Verify a plane wave travelling along +x with E along -y and H along -z.
+
+    The source uses direction (theta, phi) = (pi/2, 0) and polarization
+    (theta, phi) = (pi/2, 3*pi/2). The pulse must appear only in Ey, with the
+    sign of the excitation, reach the far probe one transit time after the
+    near probe, keep |Ey|/|Hz| equal to the vacuum impedance, and stay inside
+    the plane-wave box.
+    """
+    fn = CASES_FOLDER + "planewave/pw-x-direction.fdtd.json"
+    solver = FDTD(fn, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
+
+    solver.run()
+
+    def components(probe_name, field):
+        probes = {}
+        for folder in solver.getSolvedProbeFolders(probe_name):
+            probe = Probe(folder)
+            if probe.field == field:
+                probes[probe.direction] = probe.data
+        assert sorted(probes) == ["x", "y", "z"]
+        return probes
+
+    near = components("near", "E")
+    far = components("far", "E")
+    near_magnetic = components("near_magnetic", "H")
+
+    for probes in (near, far):
+        ey = probes["y"]["field"].to_numpy()
+        incident = probes["y"]["incident"].to_numpy()
+        peak = np.argmax(np.abs(ey))
+
+        # The polarization points along -y, so Ey follows the excitation
+        # with a negative sign; the incident column already carries it.
+        assert ey[peak] < -0.99
+        assert np.corrcoef(ey, incident)[0, 1] > 0.999
+        for transverse in ("x", "z"):
+            assert np.max(np.abs(probes[transverse]["field"].to_numpy())) < 1e-5
+
+    # Propagation along +x: the pulse reaches x = 8 cells one transit time
+    # after x = 4 cells.
+    time = near["y"]["time"].to_numpy()
+    dt = time[1] - time[0]
+    near_peak = time[np.argmax(np.abs(near["y"]["field"].to_numpy()))]
+    far_peak = time[np.argmax(np.abs(far["y"]["field"].to_numpy()))]
+    expected_delay = 4 * 0.01 / c
+    assert abs((far_peak - near_peak) - expected_delay) < 2 * dt
+
+    # E x H must point along +x: with E along -y, H lies along -z.
+    ey = near["y"]["field"].to_numpy()
+    hz = near_magnetic["z"]["field"].to_numpy()
+    assert hz[np.argmax(np.abs(hz))] < 0
+    assert np.corrcoef(ey, hz)[0, 1] > 0.99
+    eta_0 = np.sqrt(mu_0 / epsilon_0)
+    assert np.max(np.abs(ey)) / np.max(np.abs(hz)) == pytest.approx(eta_0, rel=0.01)
+    for transverse in ("x", "y"):
+        assert np.max(np.abs(near_magnetic[transverse]["field"].to_numpy())) < 1e-5
+
+    for probe_name in ("before", "after"):
+        for component in components(probe_name, "E").values():
+            assert np.max(np.abs(component["field"].to_numpy())) < 1e-3
+
+
+@pytest.mark.planewave
+@pytest.mark.probes
 def test_planewave_with_periodic_boundaries(tmp_path):
     """Verify a plane wave remains confined with periodic boundaries."""
     fn = CASES_FOLDER + "planewave/pw-with-periodic.fdtd.json"
