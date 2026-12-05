@@ -446,7 +446,7 @@ The poles and residues must satisfy:
 + A complex pole is listed together with its conjugate, and their residues are conjugate too. Both members of the pair are written explicitly, for the permittivity and for the permeability alike.
 + A real pole has a real residue.
 
-Several Debye, Drude or Lorentz terms are combined by listing all their poles and residues.
+Several Debye, Drude or Lorentz terms are combined by listing all their poles and residues. [`tools/dispersive_fit`](../tools/dispersive_fit/README.md) writes these entries from model parameters, from a vector fitting of measured data, or from a Djordjevic-Sarkar (FR-4) model.
 
 ```json
 {
