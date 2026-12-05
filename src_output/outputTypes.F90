@@ -283,6 +283,10 @@ module outputTypes_m
 
    type, extends(abstract_time_probe_t) :: bulk_current_probe_output_t
       type(cell_coordinate_t) :: auxCoords
+      ! z-planes of the x, y and z field components summed by this rank. Only
+      ! the MPI cuts narrow them, so every plane is summed by exactly one rank.
+      integer(kind=SINGLE) :: ownedLowerZ(3) = -huge(0_SINGLE)
+      integer(kind=SINGLE) :: ownedUpperZ(3) = huge(0_SINGLE)
       real(kind=RKIND), allocatable :: valueForTime(:)
       logical :: isWriter = .true.
       type(output_artifact_t) :: artifacts(1)

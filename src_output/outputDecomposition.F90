@@ -24,6 +24,7 @@ module outputDecomposition_m
    public :: build_output_partition
    public :: point_is_in_partition
    public :: point_is_owned_by_rank
+   public :: partition_upper_z
 
 contains
 
