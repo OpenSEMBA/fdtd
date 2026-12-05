@@ -1434,57 +1434,94 @@ contains
       end subroutine
 
       subroutine readPoleResidue(res, material, materialId)
-         ! eps_r(w) = constant + sum_k residue_k / (j*w - pole_k), with the
-         ! poles in the s-plane. The solver stores b_k = -pole_k and
-         ! a_k = EPSILON_VACUUM * residue_k.
+         ! Each of eps_r(w) and mu_r(w) is constant + sum_k residue_k / (j*w - pole_k),
+         ! with the poles in the s-plane. The solver stores b_k = -pole_k and
+         ! a_k = residue_k scaled by the vacuum permittivity or permeability.
          type(FreqDepenMaterial_t), intent(inout) :: res
          type(json_value), pointer :: material
          integer, intent(in) :: materialId
-         type(json_value), pointer :: permittivity
          complex(kind=CKIND), dimension(:), allocatable :: poles, residues
          real(kind=RKIND) :: constant
-         logical :: found, valid
+         logical :: hasPermittivity, hasPermeability
          integer :: k
 
-         if (this%existsAt(material, J_MAT_DISPERSIVE_PERMEABILITY)) then
-            call reportInvalid('Dispersive', materialId, &
-               J_MAT_DISPERSIVE_PERMEABILITY//' is not supported yet.')
-         end if
-         call this%core%get(material, J_MAT_DISPERSIVE_PERMITTIVITY, permittivity, found)
-         if (.not. found) then
-            call reportInvalid('Dispersive', materialId, J_MAT_DISPERSIVE_PERMITTIVITY//' not found.')
+         res%eps11 = EPSILON_VACUUM
+         hasPermittivity = this%existsAt(material, J_MAT_DISPERSIVE_PERMITTIVITY)
+         hasPermeability = this%existsAt(material, J_MAT_DISPERSIVE_PERMEABILITY)
+         if (.not. (hasPermittivity .or. hasPermeability)) then
+            call reportInvalid('Dispersive', materialId, J_MAT_DISPERSIVE_PERMITTIVITY//' or '// &
+               J_MAT_DISPERSIVE_PERMEABILITY//' is required.')
             return
          end if
 
-         constant = this%getRealAt(permittivity, J_MAT_DISPERSIVE_CONSTANT, default=1.0_RKIND)
-         if (constant < 1.0_RKIND) call reportInvalid('Dispersive', materialId, 'constant must be >= 1.')
-         res%eps11 = constant * EPSILON_VACUUM
+         if (hasPermittivity) then
+            if (.not. readPoleResidueTerm(material, J_MAT_DISPERSIVE_PERMITTIVITY, materialId, &
+                                          constant, poles, residues)) return
+            res%eps11 = constant * EPSILON_VACUUM
+            res%K11 = size(poles)
+            allocate(res%a11(res%K11), res%b11(res%K11))
+            do k = 1, res%K11
+               res%a11(k) = EPSILON_VACUUM * residues(k)
+               res%b11(k) = -poles(k)
+            end do
+         end if
 
-         valid = readComplexList(permittivity, J_MAT_DISPERSIVE_POLES, materialId, poles)
-         valid = readComplexList(permittivity, J_MAT_DISPERSIVE_RESIDUES, materialId, residues) .and. valid
-         if (.not. valid) return
-         if (size(poles) == 0) then
+         if (hasPermeability) then
+            if (.not. readPoleResidueTerm(material, J_MAT_DISPERSIVE_PERMEABILITY, materialId, &
+                                          constant, poles, residues)) return
+            res%mu11 = constant * MU_VACUUM
+            res%KM11 = size(poles)
+            allocate(res%am11(res%KM11), res%bm11(res%KM11))
+            do k = 1, res%KM11
+               res%am11(k) = MU_VACUUM * residues(k)
+               res%bm11(k) = -poles(k)
+            end do
+         end if
+
+         if (res%K11 + res%KM11 == 0) then
             call reportInvalid('Dispersive', materialId, 'at least one pole is required.')
-            return
          end if
-         if (size(poles) /= size(residues)) then
-            call reportInvalid('Dispersive', materialId, 'poles and residues must have the same length.')
-            return
-         end if
-         if (.not. poleResidueIsValid(poles, residues, materialId)) return
-
-         res%K11 = size(poles)
-         allocate(res%a11(res%K11), res%b11(res%K11))
-         do k = 1, res%K11
-            res%a11(k) = EPSILON_VACUUM * residues(k)
-            res%b11(k) = -poles(k)
-         end do
       end subroutine
 
-      logical function readComplexList(place, path, materialId, values) result(valid)
+      logical function readPoleResidueTerm(material, term, materialId, constant, poles, residues) result(valid)
+         ! Reads one relative constitutive parameter. The poles and residues
+         ! may be omitted together for a constant value.
+         type(json_value), pointer :: material
+         character(len=*), intent(in) :: term
+         integer, intent(in) :: materialId
+         real(kind=RKIND), intent(out) :: constant
+         complex(kind=CKIND), dimension(:), allocatable, intent(out) :: poles, residues
+         type(json_value), pointer :: termObject
+         logical :: hasPoles, hasResidues
+
+         valid = .false.
+         call this%core%get(material, term, termObject)
+         constant = this%getRealAt(termObject, J_MAT_DISPERSIVE_CONSTANT, default=1.0_RKIND)
+         if (constant < 1.0_RKIND) then
+            call reportInvalid('Dispersive', materialId, term//': constant must be >= 1.')
+            return
+         end if
+
+         hasPoles = this%existsAt(termObject, J_MAT_DISPERSIVE_POLES)
+         hasResidues = this%existsAt(termObject, J_MAT_DISPERSIVE_RESIDUES)
+         if (.not. (hasPoles .or. hasResidues)) then
+            allocate(poles(0), residues(0))
+            valid = .true.
+            return
+         end if
+         if (.not. readComplexList(termObject, term, J_MAT_DISPERSIVE_POLES, materialId, poles)) return
+         if (.not. readComplexList(termObject, term, J_MAT_DISPERSIVE_RESIDUES, materialId, residues)) return
+         if (size(poles) /= size(residues)) then
+            call reportInvalid('Dispersive', materialId, term//': poles and residues must have the same length.')
+            return
+         end if
+         valid = poleResidueIsValid(poles, residues, term, materialId)
+      end function
+
+      logical function readComplexList(place, term, path, materialId, values) result(valid)
          ! Reads a list of complex numbers written as [re, im] pairs.
          type(json_value), pointer :: place
-         character(len=*), intent(in) :: path
+         character(len=*), intent(in) :: term, path
          integer, intent(in) :: materialId
          complex(kind=CKIND), dimension(:), allocatable, intent(out) :: values
          type(json_value), pointer :: list, item
@@ -1496,21 +1533,22 @@ contains
          allocate(values(0))
          call this%core%get(place, path, list, found)
          if (.not. found) then
-            call reportInvalid('Dispersive', materialId, path//' not found.')
+            call reportInvalid('Dispersive', materialId, term//': '//path//' not found.')
             return
          end if
          deallocate(values)
          allocate(values(this%core%count(list)))
          do k = 1, size(values)
             call this%core%get_child(list, k, item)
+            if (allocated(pair)) deallocate(pair)
             call this%core%get(item, pair)
-            if (this%core%failed() .or. .not. allocated(pair)) then
-               call this%core%clear_exceptions()
-               call reportInvalid('Dispersive', materialId, path//' entries must be [re, im] pairs.')
+            if (this%core%failed()) call this%core%clear_exceptions()
+            if (.not. allocated(pair)) then
+               call reportInvalid('Dispersive', materialId, term//': '//path//' entries must be [re, im] pairs.')
                return
             end if
             if (size(pair) /= 2) then
-               call reportInvalid('Dispersive', materialId, path//' entries must be [re, im] pairs.')
+               call reportInvalid('Dispersive', materialId, term//': '//path//' entries must be [re, im] pairs.')
                return
             end if
             values(k) = cmplx(pair(1), pair(2), CKIND)
@@ -1518,11 +1556,12 @@ contains
          valid = .true.
       end function
 
-      logical function poleResidueIsValid(poles, residues, materialId) result(valid)
+      logical function poleResidueIsValid(poles, residues, term, materialId) result(valid)
          ! Poles must be stable, and the impulse response real: complex
          ! poles appear in explicit conjugate pairs with conjugate residues,
          ! and real poles have real residues.
          complex(kind=CKIND), dimension(:), intent(in) :: poles, residues
+         character(len=*), intent(in) :: term
          integer, intent(in) :: materialId
          real(kind=RKIND), parameter :: TOLERANCE = 1.0e-6_RKIND
          integer :: k, m
@@ -1531,13 +1570,13 @@ contains
          valid = .true.
          do k = 1, size(poles)
             if (real(poles(k)) > 0.0_RKIND) then
-               call reportInvalid('Dispersive', materialId, 'poles must have a non-positive real part.')
+               call reportInvalid('Dispersive', materialId, term//': poles must have a non-positive real part.')
                valid = .false.
                return
             end if
             if (abs(aimag(poles(k))) <= TOLERANCE * abs(poles(k))) then
                if (abs(aimag(residues(k))) > TOLERANCE * abs(residues(k))) then
-                  call reportInvalid('Dispersive', materialId, 'real poles must have real residues.')
+                  call reportInvalid('Dispersive', materialId, term//': real poles must have real residues.')
                   valid = .false.
                   return
                end if
@@ -1554,7 +1593,7 @@ contains
             end do
             if (.not. paired) then
                call reportInvalid('Dispersive', materialId, &
-                  'complex poles must be listed with their conjugate pole and residue.')
+                  term//': complex poles must be listed with their conjugate pole and residue.')
                valid = .false.
                return
             end if

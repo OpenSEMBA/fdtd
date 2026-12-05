@@ -1,6 +1,6 @@
 {
     "format": "FDTD Input file",
-    "__comments": "Debye, Drude and pole-residue dispersive materials, each assigned to a volume.",
+    "__comments": "Debye, Drude and pole-residue dispersive materials, electric and magnetic, each assigned to a volume.",
 
     "general": {
         "timeStep": 10e-12,
@@ -28,7 +28,8 @@
             {"id": 1, "type": "node", "coordinateIds": [1]},
             {"id": 2, "type": "cell", "name": "debye_volume",      "intervals": [ [ [0, 0, 5],  [4, 4, 10] ] ]},
             {"id": 3, "type": "cell", "name": "drude_volume",      "intervals": [ [ [0, 0, 15], [4, 4, 20] ] ]},
-            {"id": 4, "type": "cell", "name": "dispersive_volume", "intervals": [ [ [0, 0, 25], [4, 4, 30] ] ]}
+            {"id": 4, "type": "cell", "name": "dispersive_volume", "intervals": [ [ [0, 0, 25], [4, 4, 30] ] ]},
+            {"id": 5, "type": "cell", "name": "ferrite_volume",    "intervals": [ [ [0, 0, 33], [4, 4, 38] ] ]}
         ]
     },
 
@@ -58,13 +59,25 @@
                 "poles": [ [-1.0e9, 0.0], [-2.0e8, 3.0e9], [-2.0e8, -3.0e9] ],
                 "residues": [ [5.0e8, 0.0], [1.0e8, 4.0e8], [1.0e8, -4.0e8] ]
             }
+        },
+        {
+            "name": "ferrite",
+            "id": 4,
+            "type": "dispersive",
+            "relativePermittivity": { "constant": 4.0 },
+            "relativePermeability": {
+                "constant": 1.5,
+                "poles": [ [-1.0e8, 9.0e8], [-1.0e8, -9.0e8] ],
+                "residues": [ [0.0, -2.0e8], [0.0, 2.0e8] ]
+            }
         }
     ],
 
     "materialAssociations": [
         {"materialId": 1, "elementIds": [2]},
         {"materialId": 2, "elementIds": [3]},
-        {"materialId": 3, "elementIds": [4]}
+        {"materialId": 3, "elementIds": [4]},
+        {"materialId": 4, "elementIds": [5]}
     ],
 
     "probes": [

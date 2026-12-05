@@ -345,7 +345,7 @@ A `material` with `type` `isotropic` represents an isotropic material with const
 
 ### Dispersive materials
 
-The materials `lorentz`, `drude`, `debye` and `dispersive` have a frequency-dependent relative permittivity $\varepsilon_r(\omega)$. They are bulk materials: they can be assigned to volumes, surfaces and lines. Their permeability is the vacuum value, and any conductivity comes from the model itself, such as the pole at $0$ of `drude`.
+The materials `lorentz`, `drude`, `debye` and `dispersive` have a frequency-dependent relative permittivity $\varepsilon_r(\omega)$, and `dispersive` can also have a frequency-dependent relative permeability $\mu_r(\omega)$. They are bulk materials: they can be assigned to volumes, surfaces and lines. The permeability of `lorentz`, `drude` and `debye` is the vacuum value, and any conductivity comes from the model itself, such as the pole at $0$ of `drude`.
 
 The models use the engineering time convention $e^{+j\omega t}$, with $s = j\omega$. All of them are converted while the input is read to the pole-residue form the solver uses,
 
@@ -431,20 +431,22 @@ This is one real pole $p = -1/\tau$ with residue $r = \Delta\varepsilon/\tau$.
 
 #### `dispersive`
 
-The pole-residue form written directly, for example the output of a vector fitting:
+The pole-residue form written directly, for example the output of a vector fitting. It describes the relative permittivity, the relative permeability, or both:
 
-+ `<relativePermittivity>`, an object with:
-  + `[constant]`, $\varepsilon_\infty$. Defaults to $1.0$.
-  + `<poles>`, a non-empty list of poles $p_k$, each written as a pair `[re, im]`.
-  + `<residues>`, the residues $r_k$, in the same order and with the same length as `poles`.
++ `[relativePermittivity]`, $\varepsilon_r(\omega)$, and `[relativePermeability]`, $\mu_r(\omega)$. At least one of them must be present, and together they must contain at least one pole. Each is an object with:
+  + `[constant]`, the high-frequency value $\varepsilon_\infty$ or $\mu_\infty$. Defaults to $1.0$. Must be at least $1.0$.
+  + `[poles]`, a list of poles $p_k$, each written as a pair `[re, im]`.
+  + `[residues]`, the residues $r_k$, in the same order and with the same length as `poles`. `poles` and `residues` are given together, or both omitted for a constant value.
+
+$\mu_r(\omega)$ uses the same form as $\varepsilon_r(\omega)$, $\mu_r(\omega) = \mu_\infty + \sum_k r_k / (j\omega - p_k)$. An omitted parameter takes the vacuum value.
 
 The poles and residues must satisfy:
 
 + Every pole has a non-positive real part, so the medium is stable.
-+ A complex pole is listed together with its conjugate, and their residues are conjugate too. Both members of the pair are written explicitly.
++ A complex pole is listed together with its conjugate, and their residues are conjugate too. Both members of the pair are written explicitly, for the permittivity and for the permeability alike.
 + A real pole has a real residue.
 
-Several Debye, Drude or Lorentz terms are combined by listing all their poles and residues. Magnetic dispersion (`relativePermeability`) is not supported yet.
+Several Debye, Drude or Lorentz terms are combined by listing all their poles and residues.
 
 ```json
 {
@@ -455,6 +457,22 @@ Several Debye, Drude or Lorentz terms are combined by listing all their poles an
         "constant": 2.5,
         "poles":    [ [-1.0e9, 0.0], [-2.0e8,  3.0e9], [-2.0e8, -3.0e9] ],
         "residues": [ [ 5.0e8, 0.0], [ 1.0e8,  4.0e8], [ 1.0e8, -4.0e8] ]
+    }
+}
+```
+
+A ferrite-like medium with a constant permittivity and a Lorentz permeability, $\mu_r(\omega) = \mu_\infty + \omega_m^2 / (\omega_0^2 - \omega^2 + j\gamma\omega)$, whose pole pair follows from the `lorentz` conversion above:
+
+```json
+{
+    "name": "ferrite",
+    "id": 5,
+    "type": "dispersive",
+    "relativePermittivity": { "constant": 4.0 },
+    "relativePermeability": {
+        "constant": 1.5,
+        "poles":    [ [-1.0e8,  9.0e8], [-1.0e8, -9.0e8] ],
+        "residues": [ [ 0.0,   -2.0e8], [ 0.0,    2.0e8] ]
     }
 }
 ```
