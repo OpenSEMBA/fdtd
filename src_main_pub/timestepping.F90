@@ -19,6 +19,8 @@ module Solver_m
    use FDETYPES_m
    use Report_m
    use progress_m
+   use memoryBudget_m, only: estimate_solver_memory, check_memory_budget, memory_estimate_t
+   use parallelInfo_m, only: parallel_info_t, collect_parallel_info, report_parallel_info
    use ilumina_m
    use output_m
    use outputTypes_m
@@ -78,6 +80,7 @@ module Solver_m
 #ifdef CompileWithMTLN
    use mtln_types_m, only: mtln_t
    use Wire_bundles_mtln_m
+   use mtln_preprocess_m, only: estimate_mtln_memory
 #endif
 !!
 #ifdef CompileWithProfiling
@@ -102,6 +105,7 @@ module Solver_m
       type(EpsMuTimeScale_input_parameters_t) :: EpsMuTimeScale_input_parameters
 
       logical :: parar, everflushed = .false., still_planewave_time
+      logical :: anyObservation = .false. ! true if any rank has observations
 #ifdef CompileWithMTLN
       logical :: mtlnObservationInitialized = .false.
 #endif
@@ -127,7 +131,6 @@ module Solver_m
       procedure :: init_control => solver_init_control
       procedure, private :: init_fields
       procedure, private :: init_distances
-      procedure, private :: report_memory_estimate
       procedure :: launch_simulation
       procedure :: set_field_value
       procedure :: get_field_value
@@ -316,7 +319,13 @@ module Solver_m
       type(mtln_t) :: mtln_parsed
       character(len=*), intent(in) :: nInputRoot
       integer(kind=4), intent(in) :: layoutnumber
+      integer(kind=8) :: wireBytes
+      type(parallel_info_t) :: parallelInfo
 
+      call collect_parallel_info(parallelInfo)
+      call report_parallel_info(parallelInfo, layoutnumber)
+      call estimate_mtln_memory(mtln_parsed, bytes=wireBytes)
+      call check_memory_budget(wireBytes, 'before MTLN simulation')
       call initializeMTLNProblem(mtln_parsed, nInputRoot)
       call runMTLNProblem()
       call reportSimulationEnd(layoutnumber)
@@ -334,45 +343,6 @@ module Solver_m
       this%Hz(this%sgg%Alloc(IHZ)%XI : this%sgg%Alloc(IHZ)%XE,this%sgg%Alloc(IHZ)%YI : this%sgg%Alloc(IHZ)%YE,this%sgg%Alloc(IHZ)%ZI : this%sgg%Alloc(IHZ)%ZE))
       this%Ex = 0.0_RKIND; this%Ey = 0.0_RKIND; this%Ez = 0.0_RKIND; this%Hx = 0.0_RKIND; this%Hy = 0.0_RKIND; this%Hz = 0.0_RKIND
    end subroutine
-
-   ! Logs the RAM this rank will need for the field, distance and media arrays before they are allocated
-   subroutine report_memory_estimate(this)
-      class(solver_t) :: this
-      integer(kind=8) :: fieldBytes, distBytes, mediaBytes
-      character(len=bufsize) :: msg
-
-      fieldBytes = RKIND*(cells_of(this%sgg%Alloc(IEX))+cells_of(this%sgg%Alloc(IEY))+cells_of(this%sgg%Alloc(IEZ)) &
-                        + cells_of(this%sgg%Alloc(IHX))+cells_of(this%sgg%Alloc(IHY))+cells_of(this%sgg%Alloc(IHZ)))
-      ! dx/Idx pairs (e and h grids) along each axis
-      distBytes = 2_8*RKIND*(int(this%sgg%Alloc(IHX)%XE-this%sgg%Alloc(IHX)%XI+1,8)+int(this%sgg%Alloc(IHY)%YE-this%sgg%Alloc(IHY)%YI+1,8) &
-                           + int(this%sgg%Alloc(IHZ)%ZE-this%sgg%Alloc(IHZ)%ZI+1,8)+int(this%sgg%Alloc(IEX)%XE-this%sgg%Alloc(IEX)%XI+1,8) &
-                           + int(this%sgg%Alloc(IEY)%YE-this%sgg%Alloc(IEY)%YI+1,8)+int(this%sgg%Alloc(IEZ)%ZE-this%sgg%Alloc(IEZ)%ZI+1,8))
-      mediaBytes = 0
-      if (allocated(this%media%sggMiEx)) mediaBytes = INTEGERSIZEOFMEDIAMATRICES*(size(this%media%sggMiNo,kind=8) &
-                 + size(this%media%sggMiEx,kind=8)+size(this%media%sggMiEy,kind=8)+size(this%media%sggMiEz,kind=8) &
-                 + size(this%media%sggMiHx,kind=8)+size(this%media%sggMiHy,kind=8)+size(this%media%sggMiHz,kind=8)) &
-                 + IKINDMTAG*size(this%media%sggMtag,kind=8)
-      if (allocated(this%tag_numbers%edge%x)) mediaBytes = mediaBytes + IKINDMTAG*(size(this%tag_numbers%edge%x,kind=8) &
-                 + size(this%tag_numbers%edge%y,kind=8)+size(this%tag_numbers%edge%z,kind=8) &
-                 + size(this%tag_numbers%face%x,kind=8)+size(this%tag_numbers%face%y,kind=8)+size(this%tag_numbers%face%z,kind=8))
-
-      msg = 'estimated RAM for this rank: '//mb_text(fieldBytes+distBytes+mediaBytes)//' MB (fields '//mb_text(fieldBytes)// &
-            ' MB, distances '//mb_text(distBytes)//' MB, media '//mb_text(mediaBytes)//' MB)'
-      call log_msg(LOG_INFO, 'MEMORY', trim(msg))
-   end subroutine
-
-   function mb_text(bytes) result(s)
-      integer(kind=8), intent(in) :: bytes
-      character(len=:), allocatable :: s
-      character(len=20) :: buf
-      write(buf,'(f20.1)') real(bytes,8)/1048576.0_8
-      s = trim(adjustl(buf))
-   end function
-
-   pure integer(kind=8) function cells_of(lim) result(n)
-      type(XYZlimit_t), intent(in) :: lim
-      n = int(lim%XE-lim%XI+1,8)*int(lim%YE-lim%YI+1,8)*int(lim%ZE-lim%ZI+1,8)
-   end function
 
    subroutine init_distances(this)
       class(solver_t) :: this
@@ -499,9 +469,11 @@ module Solver_m
       
       character(len=bufsize) :: dubuf
       logical :: attinformado = .false.
-      logical :: anyObservation
       integer(kind=4) :: counts(0:MTLN_PROBE_ID)
       integer :: smallFlushSteps, regularFlushSteps
+      type(memory_estimate_t) :: memoryEstimate
+      type(parallel_info_t) :: parallelInfo
+      integer(kind=8) :: hdf5Bytes
 
 ! #ifdef compileWithMPI
       integer(kind=4) :: dummyMin,dummyMax, ierr, resumeIostat
@@ -533,7 +505,8 @@ module Solver_m
       layoutcharID = trim(adjustl(this%control%nInputRoot))//'_'//trim(adjustl(chari))
       call findbounds(this%bounds)
 
-      call this%report_memory_estimate()
+      call estimate_solver_memory(this%sgg, this%media, this%tag_numbers, .false., memoryEstimate)
+      call check_memory_budget(memoryEstimate%totalBytes, 'before field allocation')
       call this%init_distances()
       Idxe => this%Idxe; Idye => this%Idye; Idze => this%Idze; Idxh => this%Idxh; Idyh => this%Idyh; Idzh => this%Idzh; dxe => this%dxe; dye => this%dye; dze => this%dze; dxh => this%dxh; dyh => this%dyh; dzh => this%dzh
 !!!changed here to allow scaling on 211118 due to resuming problems: must read eps0, mu0 before doing numbers
@@ -687,7 +660,10 @@ module Solver_m
 #ifdef CompileWithMPI
       call initializeMPI()
 #endif
-      
+
+      call collect_parallel_info(parallelInfo)
+      call report_parallel_info(parallelInfo, this%control%layoutnumber)
+
 #ifdef CompileWithMPI
       call MPI_Barrier(SUBCOMM_MPI,ierr)
 #endif
@@ -701,12 +677,15 @@ module Solver_m
       write(dubuf,*) 'Init Timing...';  call print11(this%control%layoutnumber,dubuf)
       ! Collective on all ranks: thereAre%Observation is rank-local.
       call report_outputs_memory(this%control%layoutnumber, counts)
-      anyObservation = this%thereAre%Observation
+      this%anyObservation = this%thereAre%Observation
 #ifdef CompileWithMPI
-      call MPI_AllReduce(this%thereAre%Observation, anyObservation, 1_4, MPI_LOGICAL, MPI_LOR, SUBCOMM_MPI, ierr)
+      call MPI_AllReduce(this%thereAre%Observation, this%anyObservation, 1_4, MPI_LOGICAL, MPI_LOR, SUBCOMM_MPI, ierr)
 #endif
       call flush_cadence_from_counts(counts, smallFlushSteps, regularFlushSteps)
-      call InitTiming(this%sgg, this%control, this%initialtimestep, anyObservation, smallFlushSteps, regularFlushSteps)
+      call InitTiming(this%sgg, this%control, this%initialtimestep, this%anyObservation, smallFlushSteps, regularFlushSteps)
+
+      call estimate_hdf5_workspace_bytes(this%sgg, this%control, hdf5Bytes)
+      call check_memory_budget(hdf5Bytes, 'before time stepping')
 
 
       call CLOSEWARNINGFILE(this%control%layoutnumber,this%control%num_procs,this%control%fatalerror,.false.,this%control%simu_devia) !here the stochastic is already split and there are two this%control%layoutnumber=0
@@ -1131,6 +1110,7 @@ contains
       subroutine initializeBorders()
          character(len=BUFSIZE) :: dubuf
          logical :: l_auxinput, l_auxoutput
+         integer(kind=8) :: cpmlBytes
 #ifdef CompileWithMPI
          integer(kind=4) :: ierr
 #endif
@@ -1152,6 +1132,8 @@ contains
          call MPI_Barrier(SUBCOMM_MPI,ierr)
 #endif
          write(dubuf,*) 'Init CPML Borders...';  call print11(this%control%layoutnumber,dubuf)
+         call estimate_cpml_memory(this%sgg, this%sinPML_fullsize, cpmlBytes)
+         call check_memory_budget(cpmlBytes, 'before CPML initialization')
          call InitCPMLBorders     (this%sgg,this%sinPML_fullsize,this%thereAre%PMLBorders,this%control, &
                                  dxe,dye,dze,dxh,dyh,dzh,Idxe,Idye,Idze,Idxh,Idyh,Idzh,this%eps0,this%mu0)
 
@@ -1229,6 +1211,7 @@ contains
          real(kind=RKIND_TIME) :: dtcritico, newdtcritico
          character(len=BUFSIZE) :: dubuf, buff
          logical :: l_auxinput, l_auxoutput
+         integer(kind=8) :: wireBytes
 #ifdef CompileWithMPI
          integer(kind=4) :: ierr
 #endif
@@ -1238,6 +1221,8 @@ contains
             call MPI_Barrier(SUBCOMM_MPI,ierr)
 #endif
             write(dubuf,*) 'Init MTLN Wires...';  call print11(this%control%layoutnumber,dubuf)
+            call estimate_mtln_memory(this%mtln_parsed, this%sgg%alloc, wireBytes)
+            call check_memory_budget(wireBytes, 'before MTLN wire initialization')
             call InitWires_mtln(this%sgg,Ex,Ey,Ez,&
                                 this%media%sggMiEx,this%media%sggMiEy,this%media%sggMiEz,&
                                 this%media%sggMiHx,this%media%sggMiHy,this%media%sggMiHz,&
@@ -1249,6 +1234,8 @@ contains
             call MPI_Barrier(SUBCOMM_MPI,ierr)
 #endif
             write(dubuf,*) 'Init Holland Wires...';  call print11(this%control%layoutnumber,dubuf)
+            call estimate_holland_wires_memory(this%sgg, wireBytes)
+            call check_memory_budget(wireBytes, 'before Holland wire initialization')
             call InitWires(this%sgg,this%media%sggMiNo,this%media%sggMiEx,this%media%sggMiEy,this%media%sggMiEz,this%media%sggMiHx,this%media%sggMiHy,this%media%sggMiHz, & 
                            this%thereAre%Wires, Ex,Ey,Ez,Hx,Hy,Hz,Idxe,Idye,Idze,Idxh,Idyh,Idzh, &
                            this%g%g2,this%sinPML_fullsize, this%fullsize,dtcritico,this%eps0,this%mu0,this%control)
@@ -1388,6 +1375,7 @@ contains
       subroutine initializeSGBC()
          character(len=BUFSIZE) :: dubuf
          logical :: l_auxinput, l_auxoutput
+         integer(kind=8) :: sgbcBytes
 #ifdef CompileWithMPI
          integer(kind=4) :: ierr
 #endif
@@ -1397,6 +1385,13 @@ contains
               call MPI_Barrier(SUBCOMM_MPI,ierr)
 #endif
                write(dubuf,*) 'Init Multi sgbc...';  call print11(this%control%layoutnumber,dubuf)
+#ifndef CompileWithStochastic
+               call estimate_sgbc_memory(this%sgg, this%media, .true., this%control%sgbccrank, &
+                                         this%control%sgbcFreq, this%control%sgbcresol, &
+                                         this%control%sgbcdepth, this%control%sgbcDispersive, &
+                                         this%eps0, this%mu0, sgbcBytes)
+               call check_memory_budget(sgbcBytes, 'before SGBC initialization')
+#endif
                call Initsgbcs(this%sgg,this%media,Ex,Ey,Ez,Hx,Hy,Hz,IDxe,IDye,IDze,IDxh,IDyh,IDzh, &
                               this%control%layoutnumber,this%control%num_procs, this%g, this%thereAre%sgbcs,this%control%resume, &
                               this%control%sgbccrank,this%control%sgbcFreq,this%control%sgbcresol,this%control%sgbcdepth,this%control%sgbcDispersive, &
@@ -1444,11 +1439,17 @@ contains
       end subroutine initializeMultiports
 
       subroutine initializeConformal()
+         integer(kind=8) :: conformalBytes
 #ifdef CompileWithMPI
          integer :: ierr
          call MPI_Barrier(SUBCOMM_MPI, ierr)
 #endif
+         call estimate_conformal_memory(this%sgg, conformalBytes)
+         call check_memory_budget(conformalBytes, 'before conformal initialization')
          call initializeConformalFields(this)
+#ifdef CompileWithMPI
+         if (this%control%num_procs > 1) call initConformalHalo(this)
+#endif
          ! call initializeConformalSurfaceStates(this)
       end subroutine initializeConformal
 
@@ -1866,7 +1867,7 @@ contains
 
       type(fields_reference_t) :: fieldReference
 
-      logical :: call_timing, l_aux, flushFF
+      logical :: call_timing, flushFF
       integer :: i
       real(kind=rkind) :: pscale_alpha
       character(len=bufsize) :: dubuf
@@ -1916,16 +1917,13 @@ contains
          call this%step()
          call updateAndFlush()
 
+         ! n and n_info are identical on every rank (n_info is set through a global
+         ! reduction inside Timing), so no reduction or barrier is needed here.
          if(this%n >= this%n_info) then
              call_timing=.true.
          else
              call_timing=.false.
          end if
-#ifdef CompileWithMPI
-         l_aux=call_timing
-         call MPI_AllReduce(l_aux, call_timing, 1_4, MPI_LOGICAL, MPI_LOR, MPI_COMM_WORLD, ierr)
-         call MPI_Barrier(MPI_COMM_WORLD,ierr) !050619 included to address stochastic stopflushing problems
-#endif
          
           if (call_timing) then
              call Timing(this%sgg, this%bounds, this%n, this%n_info, this%control%layoutnumber, &
@@ -2047,7 +2045,8 @@ contains
                                   mod(this%n, SMALL_PROBE_BUFFER_SIZE) == 0)
             end if
 #ifdef CompileWithMPI
-            if (this%control%num_procs > 1) call MPI_Barrier(SUBCOMM_MPI, ierr)
+            ! Without observations on any rank there is nothing to synchronize.
+            if (this%control%num_procs > 1 .and. this%anyObservation) call MPI_Barrier(SUBCOMM_MPI, ierr)
 #endif
          end if
          if (this%thereAre%Observation) then
@@ -2116,8 +2115,8 @@ contains
       call this%advanceNodalE()
 
 #ifdef CompileWithMPI
+      ! No global barrier: the halo exchange only involves neighbours and waits on its own requests.
       if (this%control%num_procs>1) then
-         call barrier_timed(SUBCOMM_MPI)
          call FlushMPI_E_Cray
       end if
 #endif
@@ -2153,9 +2152,10 @@ contains
       !I moved it here on 16/10/2012 because the farfield needs to have the correct magnetic fields
       !and I suspect the current Block too, going by the following comment
       !I include an initial flush before entering the loop so that resuming is correct
+      ! No global barrier: the halo exchange only involves neighbours and waits on its own requests.
       if (this%control%num_procs>1) then
-         call barrier_timed(SUBCOMM_MPI)
          call FlushMPI_H_Cray
+         call flushConformalHalo(this)
       end if
       if ((trim(adjustl(this%control%wiresflavor))=='holland') .or. &
             (trim(adjustl(this%control%wiresflavor))=='transition')) then
@@ -2545,6 +2545,8 @@ contains
       integer :: i, j, k, n
 
       do n = 1, size(this%conformal_fields%faces)
+         ! Faces on an MPI halo plane are advanced by the neighbour and received after the H flush.
+         if (.not. this%conformal_fields%face_owned(n)) cycle
          corr = 0.0
          c = this%conformal_fields%faces(n)%cell
          i = c(1); j = c(2); k = c(3)
@@ -2657,7 +2659,9 @@ contains
       type(edge_t), dimension(:), allocatable :: aux_edges
       type(conformal_maps_t) :: conformal_maps
       type(map_key_t), dimension(4) :: edges_on_face, faces_on_edge
+      type(conformal_ownership_t) :: ownership
       integer(kind=4), dimension(3) :: cell
+      logical :: face_is_owned
       integer :: i,j,k,n
 
       n = 0
@@ -2667,6 +2671,7 @@ contains
       if (n == 0) then 
          allocate(this%conformal_fields%faces(0))
          allocate(this%conformal_fields%edges(0))
+         allocate(this%conformal_fields%face_owned(0))
          return 
       end if
 
@@ -2676,13 +2681,16 @@ contains
          call addConformalEdges(this%conformal_fields%edges, this%sgg%Med(i)%ConformalEdge)
       end do
 
+      ownership = buildConformalOwnership(this)
+      call filterConformalFeatures(this%conformal_fields, ownership)
+
       call buildConformalMaps(conformal_maps%face_map, & 
                               conformal_maps%edge_map, & 
                               this%conformal_fields%faces, &
                               this%conformal_fields%edges)
 
       call addAdditionalConformalFeatures(conformal_maps, &
-                                          this%conformal_fields%edges)
+                                          this%conformal_fields%edges, ownership)
 
       do i = 1, size(conformal_maps%face_map%keys)
          face => conformal_maps%face_map%getFace(conformal_maps%face_map%keys(i)%key)
@@ -2691,14 +2699,18 @@ contains
          allocate(face%region_II_fields%H)
          face%region_II_fields%H = 0.0
          if (.not. face%is_two_sided) cycle
+         face_is_owned = classifyConformalFace(face%cell, face%direction, ownership) == CONFORMAL_FACE_OWNED
          edges_on_face = buildEdgesOnFace(face%cell, face%direction)
          do j = 1, size(edges_on_face)
-
+            ! Ghost faces also touch edges owned by the neighbour, which are not stored here.
+            if (.not. conformal_maps%edge_map%hasKey(edges_on_face(j)%key)) cycle
             edge => conformal_maps%edge_map%getEdge(edges_on_face(j)%key)
-            if (.not. edge%is_two_sided) then 
-               call assignEdgeFieldsOnFace(this%Ex, this%Ey, this%Ez, face, edges_on_face(j), j)
-            else
-               call assignSplitEdgeFieldsOnFace(face, edge, j)
+            if (face_is_owned) then
+               if (.not. edge%is_two_sided) then 
+                  call assignEdgeFieldsOnFace(this%Ex, this%Ey, this%Ez, face, edges_on_face(j), j)
+               else
+                  call assignSplitEdgeFieldsOnFace(face, edge, j)
+               end if
             end if
 
             faces_on_edge = buildFacesOnEdge(edge%cell, edge%direction)
@@ -2716,6 +2728,145 @@ contains
       end do
    
    end subroutine
+
+   function buildConformalOwnership(this) result(ownership)
+      ! z planes of the conformal features advanced by this rank. Interior MPI cuts follow the
+      ! sweep of each field component; the outer ends of the domain keep the serial behaviour.
+      class(solver_t), intent(in) :: this
+      type(conformal_ownership_t) :: ownership
+      integer(kind=4), dimension(3), parameter :: edge_fields = [IEX, IEY, IEZ], face_fields = [IHX, IHY, IHZ]
+      integer :: d
+      if (this%control%num_procs <= 1) return
+      do d = 1, 3
+         if (this%control%layoutnumber > 0) then
+            ownership%edge_z(1, d) = this%sgg%Sweep(edge_fields(d))%ZI
+            ownership%face_z(1, d) = this%sgg%Sweep(face_fields(d))%ZI
+         end if
+         if (this%control%layoutnumber < this%control%num_procs - 1) then
+            ownership%edge_z(2, d) = this%sgg%Sweep(edge_fields(d))%ZE
+            ownership%face_z(2, d) = this%sgg%Sweep(face_fields(d))%ZE
+         end if
+      end do
+      if (this%control%layoutnumber > 0) ownership%ghost_below = this%sgg%Sweep(IHX)%ZI - 1
+      if (this%control%layoutnumber < this%control%num_procs - 1) ownership%ghost_above = this%sgg%Sweep(IHX)%ZE + 1
+   end function buildConformalOwnership
+
+#ifdef CompileWithMPI
+   subroutine initConformalHalo(this)
+      ! Lists the split x/y faces shared with each MPI neighbour: the faces this rank advances on
+      ! its first and last H planes are sent, the ghost copies on its halo planes are received.
+      ! Both sides must list the same faces in the same order, which is checked once here.
+      class(solver_t), intent(inout) :: this
+      type(conformal_ownership_t) :: ownership
+      integer(kind=4) :: first_plane, last_plane
+      integer(kind=4), dimension(4) :: counts_up_out, counts_up_in, counts_down_out, counts_down_in
+      integer(kind=4), dimension(:), allocatable :: keys_up_out, keys_up_in, keys_down_out, keys_down_in
+      logical :: consistent, all_consistent
+      integer(kind=4) :: layout, nprocs, ierr
+
+      layout = this%control%layoutnumber
+      nprocs = this%control%num_procs
+      ownership = buildConformalOwnership(this)
+      first_plane = this%sgg%Sweep(IHX)%ZI
+      last_plane = this%sgg%Sweep(IHX)%ZE
+      associate (fields => this%conformal_fields)
+         fields%send_up = selectHaloFaces(.true., last_plane, layout < nprocs - 1)
+         fields%recv_up = selectHaloFaces(.false., ownership%ghost_above, layout < nprocs - 1)
+         fields%send_down = selectHaloFaces(.true., first_plane, layout > 0)
+         fields%recv_down = selectHaloFaces(.false., ownership%ghost_below, layout > 0)
+
+         ! A face sent up is received as a ghost by the upper neighbour, and the other way round.
+         counts_up_out = [size(fields%send_up), size(fields%recv_up), 0, 0]
+         counts_down_out = [size(fields%send_down), size(fields%recv_down), 0, 0]
+         counts_up_in = [size(fields%recv_up), size(fields%send_up), 0, 0]
+         counts_down_in = [size(fields%recv_down), size(fields%send_down), 0, 0]
+         call exchange_z_neighbours(counts_up_out, counts_up_in, counts_down_out, counts_down_in, layout, nprocs, 31_4)
+         consistent = counts_up_in(1) == size(fields%recv_up) .and. counts_up_in(2) == size(fields%send_up) .and. &
+                      counts_down_in(1) == size(fields%recv_down) .and. counts_down_in(2) == size(fields%send_down)
+         call MPI_AllReduce(consistent, all_consistent, 1_4, MPI_LOGICAL, MPI_LAND, SUBCOMM_MPI, ierr)
+         if (.not. all_consistent) call log_msg(LOG_FATAL, 'MPI', &
+            'Conformal two-sided faces differ across an MPI cut: neighbouring ranks list different numbers of faces')
+
+         keys_up_out = faceKeys(fields%send_up)
+         keys_down_out = faceKeys(fields%send_down)
+         allocate(keys_up_in(4*size(fields%recv_up)), keys_down_in(4*size(fields%recv_down)))
+         call exchange_z_neighbours(keys_up_out, keys_up_in, keys_down_out, keys_down_in, layout, nprocs, 33_4)
+         consistent = all(keys_up_in == faceKeys(fields%recv_up)) .and. all(keys_down_in == faceKeys(fields%recv_down))
+         call MPI_AllReduce(consistent, all_consistent, 1_4, MPI_LOGICAL, MPI_LAND, SUBCOMM_MPI, ierr)
+         if (.not. all_consistent) call log_msg(LOG_FATAL, 'MPI', &
+            'Conformal two-sided faces differ across an MPI cut: neighbouring ranks list different faces')
+      end associate
+   contains
+      function selectHaloFaces(owned, plane, has_neighbour) result(indices)
+         logical, intent(in) :: owned, has_neighbour
+         integer(kind=4), intent(in) :: plane
+         integer(kind=4), dimension(:), allocatable :: indices
+         integer(kind=4) :: n
+         allocate(indices(0))
+         if (.not. has_neighbour) return
+         associate (faces => this%conformal_fields%faces, face_owned => this%conformal_fields%face_owned)
+            do n = 1, size(faces)
+               if (faces(n)%direction == FACE_Z) cycle
+               if (faces(n)%cell(3) /= plane) cycle
+               if (face_owned(n) .neqv. owned) cycle
+               indices = [indices, n]
+            end do
+            call sortFaceIndicesByKey(faces, indices)
+         end associate
+      end function
+
+      function faceKeys(indices) result(keys)
+         integer(kind=4), dimension(:), intent(in) :: indices
+         integer(kind=4), dimension(:), allocatable :: keys
+         integer :: m
+         allocate(keys(4*size(indices)))
+         do m = 1, size(indices)
+            keys(4*m-3:4*m-1) = this%conformal_fields%faces(indices(m))%cell
+            keys(4*m) = this%conformal_fields%faces(indices(m))%direction
+         end do
+      end function
+   end subroutine initConformalHalo
+
+   subroutine flushConformalHalo(this)
+      ! Copies the region I and II magnetic fields of the split faces advanced by each neighbour
+      ! into the local ghost faces. Called right after the H halo flush, so that the next E update
+      ! sees the same face fields as a serial run.
+      class(solver_t), intent(inout) :: this
+      real(kind=RKIND), dimension(:), allocatable :: send_up, recv_up, send_down, recv_down
+      if (.not. allocated(this%conformal_fields%send_up)) return
+      associate (fields => this%conformal_fields)
+         if (size(fields%send_up) + size(fields%recv_up) + size(fields%send_down) + size(fields%recv_down) == 0) return
+         send_up = packFaceFields(fields%send_up)
+         send_down = packFaceFields(fields%send_down)
+         allocate(recv_up(2*size(fields%recv_up)), recv_down(2*size(fields%recv_down)))
+         call exchange_z_neighbours(send_up, recv_up, send_down, recv_down, &
+                                    this%control%layoutnumber, this%control%num_procs, 35_4)
+         call unpackFaceFields(fields%recv_up, recv_up)
+         call unpackFaceFields(fields%recv_down, recv_down)
+      end associate
+   contains
+      function packFaceFields(indices) result(buffer)
+         integer(kind=4), dimension(:), intent(in) :: indices
+         real(kind=RKIND), dimension(:), allocatable :: buffer
+         integer :: m
+         allocate(buffer(2*size(indices)))
+         do m = 1, size(indices)
+            buffer(2*m-1) = this%conformal_fields%faces(indices(m))%region_I_fields%H
+            buffer(2*m) = this%conformal_fields%faces(indices(m))%region_II_fields%H
+         end do
+      end function
+
+      subroutine unpackFaceFields(indices, buffer)
+         integer(kind=4), dimension(:), intent(in) :: indices
+         real(kind=RKIND), dimension(:), intent(in) :: buffer
+         integer :: m
+         do m = 1, size(indices)
+            this%conformal_fields%faces(indices(m))%region_I_fields%H = buffer(2*m-1)
+            this%conformal_fields%faces(indices(m))%region_II_fields%H = buffer(2*m)
+         end do
+      end subroutine
+   end subroutine flushConformalHalo
+#endif
 
    logical function isConformalSurface(medium)
       type(MediaData_t), intent(in) :: medium

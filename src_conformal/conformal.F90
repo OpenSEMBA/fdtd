@@ -36,12 +36,14 @@ contains
       end do
    end function
 
-   subroutine buildConformalMedia(conformalRegs, volumes, surfaces, alloc)
+   subroutine buildConformalMedia(conformalRegs, volumes, surfaces, global_alloc)
+      ! global_alloc must be the allocation of the whole (unsplit) domain, never a rank-local one,
+      ! so that volume bounding boxes are identical on every MPI rank.
       type(ConformalPECRegions_t), pointer, intent(in) :: conformalRegs
       type(ConformalMedia_t), allocatable, dimension(:), intent(inout) :: volumes, surfaces
-      type(XYZlimit_t), dimension(1:6), intent(in) :: alloc
+      type(XYZlimit_t), dimension(1:6), intent(in) :: global_alloc
       if (associated(conformalRegs%volumes)) then
-         volumes = buildMedia(conformalRegs%volumes, BODY_TYPE_VOLUME, alloc)
+         volumes = buildMedia(conformalRegs%volumes, BODY_TYPE_VOLUME, global_alloc)
       else
          allocate(volumes(0))
       end if

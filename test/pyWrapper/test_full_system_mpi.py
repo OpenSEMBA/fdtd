@@ -288,14 +288,17 @@ def _read_point_probe_outputs(run_dir: Path):
     return outputs
 
 
-def _assert_point_outputs_match_serial(serial, parallel):
+def _assert_point_outputs_match_serial(serial, parallel, peak_tolerance=None):
     assert set(parallel) == set(serial), sorted(set(parallel) ^ set(serial))
     for name, expected in serial.items():
         got = parallel[name]
         assert got.shape == expected.shape, f"{name}: {got.shape} != {expected.shape}"
         times = got[:, 0]
         assert np.all(np.diff(times) > 0), f"{name}: duplicated or unordered samples"
-        assert np.allclose(got[:, 1], expected[:, 1], rtol=1e-6, atol=1e-12), name
+        if peak_tolerance is None:
+            assert np.allclose(got[:, 1], expected[:, 1], rtol=1e-6, atol=1e-12), name
+        else:
+            assert_allclose_to_peak(got[:, 1], expected[:, 1], peak_tolerance=peak_tolerance, err_msg=name)
 
 
 @no_mpi_skip
@@ -364,3 +367,103 @@ def test_movie_frames_match_serial_across_mpi_cut(tmp_path):
     assert set(parallel) == set(serial), sorted(set(parallel) ^ set(serial))
     for name, expected in serial.items():
         assert_allclose_to_peak(parallel[name], expected, peak_tolerance=1e-6, err_msg=name)
+
+
+_CONFORMAL_CASES_FOLDER = CASES_FOLDER + "conformal/"
+
+
+def _stage_conformal_case(tmp_path: Path, case_name, planes, subtype=None):
+    """Copy a conformal case, shorten it and add point probes for every component at (2, 2, z)."""
+    case = json.loads(Path(_CONFORMAL_CASES_FOLDER + case_name + ".fdtd.json").read_text())
+    case["general"]["numberOfSteps"] = 200
+    if subtype is not None:
+        for element in case["mesh"]["elements"]:
+            if element["type"] == "conformal":
+                element["subtype"] = subtype
+    coordinates = case["mesh"]["coordinates"]
+    elements = case["mesh"]["elements"]
+    probes = case["probes"]
+    for z in planes:
+        # Ids chosen not to clash with those of the shipped case.
+        coordinate_id = 20 + z
+        element_id = 40 + z
+        coordinates.append({"id": coordinate_id, "relativePosition": [2, 2, z]})
+        elements.append({"id": element_id, "type": "node", "coordinateIds": [coordinate_id]})
+        for field, direction in _POINT_PROBE_COMPONENTS:
+            probes.append(
+                {
+                    "name": f"p{z}{field[0]}{direction}",
+                    "type": "point",
+                    "field": field,
+                    "elementIds": [element_id],
+                    "directions": [direction],
+                    "domain": {"type": "time"},
+                }
+            )
+
+    case_dir = tmp_path / "case"
+    case_dir.mkdir()
+    shutil.copy(EXCITATIONS_FOLDER + "gauss.exc", case_dir)
+    input_path = case_dir / (case_name + ".fdtd.json")
+    input_path.write_text(json.dumps(case, indent=2))
+    return input_path
+
+
+def _read_conformal_probe_outputs(run_dir: Path, case_name):
+    outputs = {}
+    for path in sorted(run_dir.glob(f"{case_name}.fdtd_p*_tm.dat")):
+        outputs[path.name] = np.atleast_2d(np.loadtxt(path, skiprows=1))
+    return outputs
+
+
+def _assert_conformal_mpi_matches_serial(tmp_path, input_path, case_name, ranks, flags):
+    serial_dir = tmp_path / "serial"
+    _run_point_probe_case(input_path, serial_dir)
+    serial = _read_conformal_probe_outputs(serial_dir, case_name)
+    assert serial, "serial run produced no point probe outputs"
+
+    parallel_dir = tmp_path / f"mpi_{ranks}"
+    _run_point_probe_case(input_path, parallel_dir, mpi_command=f"mpirun -np {ranks}", flags=flags)
+    parallel = _read_conformal_probe_outputs(parallel_dir, case_name)
+
+    # gcc and ifx builds match the serial run bitwise, but Intel fast-math with per-CPU SVML
+    # dispatch leaves round-off differences (~1e-6 of peak) on some runners; exchange bugs are O(1).
+    _assert_point_outputs_match_serial(serial, parallel, peak_tolerance=1e-5)
+
+
+@no_mpi_skip
+@pytest.mark.mpi
+@pytest.mark.conformal
+@pytest.mark.probes
+@pytest.mark.parametrize("subtype", ["surface", "volume"])
+@pytest.mark.parametrize(
+    "cut",
+    [
+        # The box spans z = 3.8 to 7: split faces at z = 3 lie on the halo plane of either rank.
+        "3",
+        "4",
+        # Cut through the middle of the box.
+        "6",
+    ],
+)
+def test_conformal_box_mpi_matches_serial(tmp_path, subtype, cut):
+    """Conformal PEC cut by an MPI boundary matches the serial run (#521)."""
+    input_path = _stage_conformal_case(tmp_path, "conformal_box", range(2, 9), subtype=subtype)
+    _assert_conformal_mpi_matches_serial(tmp_path, input_path, "conformal_box", 2, ["-force", cut])
+
+
+@no_mpi_skip
+@pytest.mark.mpi
+@pytest.mark.conformal
+def test_conformal_corner_mpi_runs(tmp_path):
+    """A conformal PEC volume crossing the MPI cut is filled without leaving the rank arrays (#521).
+
+    Before the fix the healer indexed the local media matrices with global cells and aborted
+    under bounds checking (or silently corrupted memory in release builds).
+    """
+    case = json.loads(Path(_CONFORMAL_CASES_FOLDER + "conformal_corner.fdtd.json").read_text())
+    case["general"]["numberOfSteps"] = 20
+    input_path = tmp_path / "conformal_corner.fdtd.json"
+    input_path.write_text(json.dumps(case, indent=2))
+    run_dir = tmp_path / "mpi_2"
+    _run_point_probe_case(input_path, run_dir, mpi_command="mpirun -np 2")

@@ -39,6 +39,11 @@ extern "C" int test_conformal_filling_block_and_corner();
 extern "C" int test_conformal_pec_media();
 extern "C" int test_conformal_pec_corner();
 extern "C" int test_conformal_edges_from_contour_inside();
+extern "C" int test_conformal_ownership_classify_faces();
+extern "C" int test_conformal_ownership_classify_edges();
+extern "C" int test_conformal_ownership_serial_default();
+extern "C" int test_conformal_ownership_filter();
+extern "C" int test_conformal_sort_face_indices();
 // extern "C" int test_conformal_sgbc_zero_state();
 // extern "C" int test_conformal_sgbc_layer_orientation();
 // extern "C" int test_conformal_sgbc_geometry_winding();
@@ -89,3 +94,10 @@ TEST(conformal, conformal_edges_from_contour_inside)            { EXPECT_EQ(0, t
 
 // TEST(conformal, conformal_pec_corner)        { EXPECT_EQ(0, test_conformal_pec_corner()); }
 // TEST(conformal, conformal_pec_media)        { EXPECT_EQ(0, test_conformal_pec_media()); }
+
+// MPI ownership of conformal time-loop features (#521).
+TEST(conformal, ownership_classify_faces)  { EXPECT_EQ(0, test_conformal_ownership_classify_faces()); }
+TEST(conformal, ownership_classify_edges)  { EXPECT_EQ(0, test_conformal_ownership_classify_edges()); }
+TEST(conformal, ownership_serial_default)  { EXPECT_EQ(0, test_conformal_ownership_serial_default()); }
+TEST(conformal, ownership_filter)          { EXPECT_EQ(0, test_conformal_ownership_filter()); }
+TEST(conformal, sort_face_indices)         { EXPECT_EQ(0, test_conformal_sort_face_indices()); }
