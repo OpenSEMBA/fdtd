@@ -1,7 +1,7 @@
 module conformal_fields_m
     use conformal_types_m, only: map_key_t
     use geometry_m, only: buildEdgesOnFace, buildFacesOnEdge
-    use FDETypes_m, only: face_t, edge_t, FACE_X, FACE_Y, FACE_Z, EDGE_X, EDGE_Y, EDGE_Z, EDGE_REGION_CONFORMAL, EDGE_REGION_I, EDGE_REGION_II, MediaData_t, SGGFDTDINFO_t, sim_control_t, SGBCMaterialProfile_t, RKIND_TIME
+    use FDETypes_m, only: face_t, edge_t, FACE_X, FACE_Y, FACE_Z, EDGE_X, EDGE_Y, EDGE_Z, EDGE_REGION_CONFORMAL, EDGE_REGION_I, EDGE_REGION_II, MediaData_t, SGGFDTDINFO_t, sim_control_t, SGBCMaterialProfile_t, RKIND_TIME, IHX, IHY, IHZ
     use conformal_sgbc_m, only: sgbc_t
     use NFDETypes_m, only: rkind
     use fhash, only: fhash_tbl_t, key=>fhash_key
@@ -102,7 +102,8 @@ contains
                                             conformal_fields%edges)
 
 
-        call initConformalSGBCStates(conformal_fields%sgbcs, conformal_maps%edge_map, sgg%ConformalSGBCProfiles, sgg%dt, control, idx, idy, idz)
+        call initConformalSGBCStates(conformal_fields%sgbcs, conformal_maps%edge_map, conformal_maps%sgbc_map, sgg%ConformalSGBCProfiles, sgg%dt, control, idx, idy, idz, &
+                                     domainLowerNodes(sgg), domainUpperNodes(sgg))
 
                                             
         call buildIndexLists(conformal_fields)
@@ -186,9 +187,11 @@ contains
                             .not. medium%is%pml
     end function
 
-    subroutine initConformalSGBCStates(sgbcs, edge_map, profiles, dt, control, idx, idy, idz)
+    subroutine initConformalSGBCStates(sgbcs, edge_map, sgbc_map, profiles, dt, control, idx, idy, idz, lower_nodes, upper_nodes)
         type(sgbc_t), dimension(:), allocatable, intent(inout) :: sgbcs
         type(edge_map_t), intent(in) :: edge_map
+        type(sgbc_map_t), intent(inout) :: sgbc_map
+        integer(kind=4), dimension(3), intent(in) :: lower_nodes, upper_nodes
         type(SGBCMaterialProfile_t), dimension(:), allocatable, intent(in) :: profiles
         real(kind=RKIND_TIME), intent(in) :: dt
         type(sim_control_t), intent(in) :: control
@@ -230,10 +233,78 @@ contains
             ! lower = lower/n_l
             ! upper = upper/n_u
             ! write(*,*) lower, upper
-            call sgbcs(i)%state%init(profiles(sgbcs(i)%sgbc_profile_index), dt, lower, upper, control%sgbcFreq, control%sgbcresol, control%sgbcdepth, reverse)
+            sgbcs(i)%coverage = computeSGBCNormalCoverage(sgbc_map, sgbcs(i)%cell, sgbcs(i)%direction, &
+                                                          lower_nodes, upper_nodes)
+            call sgbcs(i)%state%init(profiles(sgbcs(i)%sgbc_profile_index), dt, lower, upper, control%sgbcFreq, control%sgbcresol, control%sgbcdepth, reverse, sgbcs(i)%coverage)
             sgbcs(i)%state%length_ratio = sgbcs(i)%intersect%compute_length_ratio([1.0/idx(sgbcs(i)%cell(1)),1.0/idy(sgbcs(i)%cell(2)),1.0/idz(sgbcs(i)%cell(3))])
         end do
     end subroutine
+
+    ! An SGBC face is the H node of a dual cell that extends half a cell to
+    ! each side of the face along its normal. The sheet only conducts through
+    ! the halves it actually occupies; faces on the lateral rim of a sheet are
+    ! half covered. A half is counted as covered when the primal cell on that
+    ! side holds another face of the sheet. A half lying outside the physical
+    ! domain mirrors the inner half, so sheets reaching symmetry walls, periodic
+    ! borders or PML keep their full conductance there.
+    function computeSGBCNormalCoverage(sgbc_map, cell, direction, lower_nodes, upper_nodes) result(res)
+        type(sgbc_map_t), intent(inout) :: sgbc_map
+        integer(kind=4), dimension(3), intent(in) :: cell
+        integer(kind=4), intent(in) :: direction
+        integer(kind=4), dimension(3), intent(in) :: lower_nodes, upper_nodes
+        real(kind=rkind) :: res
+        integer(kind=4), dimension(3) :: lower_cell
+        logical :: upper_inside, lower_inside, upper_held, lower_held
+
+        lower_cell = cell
+        lower_cell(direction) = lower_cell(direction) - 1
+        upper_inside = cell(direction) < upper_nodes(direction)
+        lower_inside = lower_cell(direction) >= lower_nodes(direction)
+        upper_held = .false.
+        lower_held = .false.
+        if (upper_inside) upper_held = cellHoldsOtherSGBC(sgbc_map, cell, cell, direction)
+        if (lower_inside) lower_held = cellHoldsOtherSGBC(sgbc_map, lower_cell, cell, direction)
+        if (.not. upper_inside) upper_held = lower_held .or. .not. lower_inside
+        if (.not. lower_inside) lower_held = upper_held .or. .not. upper_inside
+
+        res = 0.0_RKIND
+        if (upper_held) res = res + 0.5_RKIND
+        if (lower_held) res = res + 0.5_RKIND
+    end function
+
+    ! Node index range of the physical domain, PML excluded.
+    function domainLowerNodes(sgg) result(res)
+        type(SGGFDTDINFO_t), intent(in) :: sgg
+        integer(kind=4), dimension(3) :: res
+        res = [sgg%SINPMLSweep(IHX)%XI, sgg%SINPMLSweep(IHY)%YI, sgg%SINPMLSweep(IHZ)%ZI]
+    end function
+
+    function domainUpperNodes(sgg) result(res)
+        type(SGGFDTDINFO_t), intent(in) :: sgg
+        integer(kind=4), dimension(3) :: res
+        res = [sgg%SINPMLSweep(IHX)%XE, sgg%SINPMLSweep(IHY)%YE, sgg%SINPMLSweep(IHZ)%ZE]
+    end function
+
+    logical function cellHoldsOtherSGBC(sgbc_map, volume, face_cell, face_direction) result(res)
+        type(sgbc_map_t), intent(inout) :: sgbc_map
+        integer(kind=4), dimension(3), intent(in) :: volume, face_cell
+        integer(kind=4), intent(in) :: face_direction
+        integer(kind=4), dimension(3) :: bounding_cell
+        integer(kind=4) :: direction, shift
+
+        res = .false.
+        do direction = FACE_X, FACE_Z
+            do shift = 0, 1
+                bounding_cell = volume
+                bounding_cell(direction) = bounding_cell(direction) + shift
+                if (direction == face_direction .and. all(bounding_cell == face_cell)) cycle
+                if (sgbc_map%hasKey([bounding_cell, direction])) then
+                    res = .true.
+                    return
+                end if
+            end do
+        end do
+    end function
 
 
     subroutine addAdditionalConformalFeatures(conf_maps, conformal_edges)
