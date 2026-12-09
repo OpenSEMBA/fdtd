@@ -1202,30 +1202,63 @@ contains
    subroutine fillEdgesFromInterval(edges, interval)
       type(edge_t), dimension(:), allocatable :: edges
       type(interval_t), intent(in) :: interval
-      integer :: i, edge
+      type(interval_t) :: aux_interval
+      integer :: k, edge
       type(side_t), dimension(4) :: sides
-      sides = buildSidesFromCellInterval(interval)
-      do i = 1, size(sides)
-         edge = sides(i)%getEdge()
-         if (edge /= NOT_ON_EDGE) then
-            if (isEdgeFilled(edges, sides(i)%getCell(), edge)) then
-               call fillSmallerRatio(edges, sides(i)%getCell(), edge, sides(i))
-            else
-               call addEdge(edges, sides(i)%getCell(), edge, sides(i))
-            end if
-         end if
+      integer :: i, j, d, d1, d2
+      call computeDirectionIndices(interval, d, d1, d2)
+      do i = interval%startNode%cell(d1), interval%endNode%cell(d1)
+         do j = interval%startNode%cell(d2), interval%endNode%cell(d2)
+            aux_interval%startNode%cell(d1) = i
+            aux_interval%startNode%cell(d2) = j
+            aux_interval%startNode%cell(d) = interval%startNode%cell(d)
+            aux_interval%endNode%cell(d1) = i + 1
+            aux_interval%endNode%cell(d2) = j + 1
+            aux_interval%endNode%cell(d) = aux_interval%startNode%cell(d)
+
+            sides = buildSidesFromCellInterval(aux_interval)
+            do k = 1, size(sides)
+               edge = sides(k)%getEdge()
+               if (edge /= NOT_ON_EDGE) then
+                  if (isEdgeFilled(edges, sides(k)%getCell(), edge)) then
+                     call fillSmallerRatio(edges, sides(k)%getCell(), edge, sides(k))
+                  else
+                     call addEdge(edges, sides(k)%getCell(), edge, sides(k))
+                  end if
+               end if
+            end do
+
+         end do
       end do
+   end subroutine
+
+   subroutine computeDirectionIndices(interval, d, d1, d2)
+      type(interval_t), intent(in) :: interval
+      integer, intent(inout) :: d, d1, d2
+      d = findloc(interval%endNode%cell - interval%startNode%cell, 0, 1)
+      d1 = mod(d + 1,3) + 1
+      d2 = mod(d,3) + 1
    end subroutine
 
    subroutine fillFaceFromInterval(faces, interval)
       type(face_t), dimension(:), allocatable :: faces
       type(interval_t), intent(in) :: interval
       type(side_t) :: aux
+      integer :: i, j, d, d1, d2
       real(kind=rkind) :: ratio
       ratio = 0.0
-      aux%startNode%position = interval%startNode%cell
-      aux%endNode%position = interval%endNode%cell
-      call addFace(faces, aux%getCell(), aux%getFace(), ratio, .false.)
+      call computeDirectionIndices(interval, d, d1, d2)
+      do i = interval%startNode%cell(d1), interval%endNode%cell(d1)
+         do j = interval%startNode%cell(d2), interval%endNode%cell(d2)
+            aux%startNode%position(d1) = i
+            aux%startNode%position(d2) = j
+            aux%startNode%position(d) = interval%startNode%cell(d)
+            aux%endNode%position(d1) = i + 1
+            aux%endNode%position(d2) = j + 1
+            aux%endNode%position(d) = aux%startNode%position(d)
+            call addFace(faces, aux%getCell(), aux%getFace(), ratio, .false.)
+         end do
+      end do
    end subroutine
 
    subroutine fillFaceFromContour(contour, faces, is_two_sided)
@@ -1430,18 +1463,6 @@ contains
 
       n = [0.0,0.0,0.0]
       split = .false.
-      ! logical :: split_candidate
-
-      ! split_candidate = .false.
-      ! if (present(is_two_sided)) split_candidate = is_two_sided
-
-      ! do i = 1, size(faces)
-      !    if (all(faces(i)%cell == cell) .and. faces(i)%direction == face) then
-      !       faces(i)%ratio = min(faces(i)%ratio, ratio)
-      !       faces(i)%is_two_sided = faces(i)%is_two_sided .and. split_candidate
-      !       return
-      !    end if
-      ! end do
       if (present(is_two_sided)) split = is_two_sided
       if (present(normal)) n = normal
       if (present(edges_inside)) then 

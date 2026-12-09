@@ -78,9 +78,6 @@ contains
         integer :: edge
         real, dimension(3) :: delta
         delta = (this%position - floor(this%position))
-        ! coord_isOnEdge = delta(edge) /= 0 .and. &
-        !                  delta(mod(edge,3) + 1) == 0 .and. &
-        !                  delta(mod(edge+1,3) + 1) == 0
         coord_isOnEdge = (delta(edge) > POS_TOL) .and. &
                          (delta(mod(edge,3) + 1) < POS_TOL) .and. &
                          (delta(mod(edge+1,3) + 1) < POS_TOL)
@@ -91,9 +88,6 @@ contains
         integer :: face
         real, dimension(3) :: delta
         delta = (this%position - floor(this%position))
-        ! coord_isOnFace = delta(face) == 0 .and. &
-        ! delta(mod(face,3) + 1) /= 0 .and. &
-        ! delta(mod(face+1,3) + 1) /= 0
         coord_isOnFace = (delta(face) < POS_TOL) .and. &
                          (delta(mod(face,3) + 1) > POS_TOL) .and. &
                          (delta(mod(face+1,3) + 1) > POS_TOL)
