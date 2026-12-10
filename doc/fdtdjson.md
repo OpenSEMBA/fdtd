@@ -74,7 +74,10 @@ This object must always be present and contains general information regarding th
 Additionally, it may contain the following optional entry:
 
 + `<mtlnProblem>` : A boolean indicating whether the problem is a pure MTLN problem and will solved using only the MTLN solver. If it is not present, its default value is `false`
++ `<restartFlushMinutes>` : An integer number of minutes between restart checkpoints (`.fields` files), the same as `-flush <minutes>`. It must be at least 1; `0` or absence means no periodic checkpoint. Sub-minute intervals are not available. See [resuming a run](output.md#resuming-a-run).
 + `<additionalArguments>` : A string with flags. Keep in mind that flags passed by console have higher priority.
+
+When the same option is set in several places, the priority is: console flags, then `additionalArguments`, then `restartFlushMinutes`.
 
 **Example:**
 
@@ -127,7 +130,7 @@ These objects must contain a `<type>` label which can be:
 
 ### `<mesh>`
 
-All the geometrical information of the simulation case is exclusively stored by the `mesh` object. It is a JSON object which contains three objects: a `<grid>`, a list of `[coordinates]` and a list of `[elements]`.
+All the geometrical information of the simulation case is exclusively stored by the `mesh` object. It is a JSON object which contains a `<grid>`, an optional list of `[coordinates]` and a list of `[elements]`.
 
 ```json
 "mesh": {
@@ -155,7 +158,7 @@ The following example describes a regular grid with $20$, $20$, and $22$ cells i
 
 #### `[coordinates]`
 
-This is an array of objects which represent Cartesian coordinates within the grid. Each object of the array must contain the following entries:
+This is an array of objects which represent Cartesian coordinates within the grid. These coordinates are referenced by `node` and `polyline` elements through their `<coordinateIds>` entries. Conformal elements do not use this list: they carry their own `coordinates` array, scoped to the element. Each object of the array must contain the following entries:
 
 + `<id>`: an integer number that must be unique within this array.
 + `<relativePosition>`: Containing an array of 3 numbers which can be integers or reals. The whole part of the number indicates the cell and the fractional part indicates the fractional position within that cell.
@@ -187,7 +190,7 @@ The `elements` entry contains an array of JSON objects, each of which represents
   + `node`, representing a point in space. Elements with this type include a `<coordinateIds>` entry which is an array of a single integer representing the `id` of a coordinate and which must exist in the within the `mesh` `coordinates` list.
   + `polyline`, representing an oriented collection of segments. It must contain a list `<coordinateIds>` with at least two coordinates.
   + `cell`, containing a list of one or more `<intervals>` defined following the [interval convention](#the-interval-convention).
-  + `conformal` represents a conformal PEC or multilayered-surface element which contains a list of `[intervals]` and a list of `<triangles>`. An axis-aligned line with integer endpoints, or a rectangular surface on an integer grid face, is treated as ordinary geometry. A rectangular surface with integer in-plane bounds and a non-integer constant coordinate is tessellated into conformal patches. Points, diagonal/non-grid-aligned lines, mixed-sign surface spans, and surfaces with non-integer in-plane bounds are invalid. The cells occupied by intervals and triangles can not contain both.
+  + `conformal` represents a conformal PEC or multilayered-surface element which contains a list of `[intervals]` and a list of `<triangles>`. When `<triangles>` is non-empty, the element must also contain its own `[coordinates]` array, using the same `<id>` and `<relativePosition>` schema as the mesh coordinates. Triangle vertices reference coordinate IDs scoped to that element; they are not resolved against `mesh.coordinates`. An axis-aligned line with integer endpoints, or a rectangular surface on an integer grid face, is treated as ordinary geometry. A rectangular surface with integer in-plane bounds and a non-integer constant coordinate is tessellated into conformal patches. Points, diagonal/non-grid-aligned lines, mixed-sign surface spans, and surfaces with non-integer in-plane bounds are invalid. The cells occupied by intervals and triangles can not contain both.
   It also must contain an entry `subtype`, which can be:
     + `surface`, the intervals and triangles will be treated as a surface, which can be open or closed.
     + `volume`, the intervals and triangles must define a closed surface with all normals pointing outwards.
@@ -208,9 +211,15 @@ Below there is an example of a mesh object which includes several types of eleme
     "elements": [
         {"id": 1, "type": "node", "coordinateIds": [2]},
         {"id": 2, "type": "polyline", "coordinateIds": [1, 2, 3] },
-        {"id": 3, "type": "cell", "intervals": [ [ [1, 1, 1], [19, 19, 21] ] ] }
+        {"id": 3, "type": "cell", "intervals": [ [ [1, 1, 1], [19, 19, 21] ] ] },
         {"id": 4, "type": "conformal", "subtype": "surface",
-            "intervals": [ [ [1, 1, 1], [19, 19, 1] ] ], "triangles" : [ [1,2,3] ] }
+            "intervals": [ [ [1, 1, 1], [19, 19, 1] ] ],
+            "coordinates": [
+                {"id": 1, "relativePosition": [1, 1, 1]},
+                {"id": 2, "relativePosition": [19, 1, 1]},
+                {"id": 3, "relativePosition": [19, 19, 1]}
+            ],
+            "triangles": [ [1, 2, 3] ]}
     ]
 }
 ```
@@ -263,7 +272,36 @@ An interval allows specifying regions within the grid which can be a point, an o
 ```
 ##### Triangles
 
-Each triangle is a list of three `<coordinateId>`, representing the vertices of the triangle. Vertices have to be oriented so the normal of each triangle points outwards the volume.
+Each triangle is a list of three `<coordinateId>` entries representing the vertices of the triangle. These IDs refer to the `coordinates` array contained in the same conformal element, not to the mesh-level `coordinates` array. Coordinate IDs may be reused by different conformal elements, and must be unique within each element. Vertices have to be oriented so the normal of each triangle points outwards the volume.
+
+```json
+"elements": [
+    {
+        "id": 10,
+        "type": "conformal",
+        "subtype": "surface",
+        "intervals": [],
+        "coordinates": [
+            {"id": 1, "relativePosition": [3.5, 2.0, 1.0]},
+            {"id": 2, "relativePosition": [4.0, 2.0, 1.0]},
+            {"id": 3, "relativePosition": [4.0, 3.0, 1.0]}
+        ],
+        "triangles": [ [1, 2, 3] ]
+    },
+    {
+        "id": 11,
+        "type": "conformal",
+        "subtype": "surface",
+        "intervals": [],
+        "coordinates": [
+            {"id": 1, "relativePosition": [8.5, 2.0, 1.0]},
+            {"id": 2, "relativePosition": [9.0, 2.0, 1.0]},
+            {"id": 3, "relativePosition": [9.0, 3.0, 1.0]}
+        ],
+        "triangles": [ [1, 2, 3] ]
+    }
+]
+```
 
 ## `[materials]`
 This entry is an array formed by all the physical models contained in the simulation. Each object within the array must contain:
@@ -385,7 +423,7 @@ stack.
 
 ### `thinSlot`
 
-A `thinSlot` represents a gap between two conductive surfaces. Therefore it must be located at a surface and be defined using line cell elements only. Its `<width>` is a real number which defines the distance between the surfaces in meters.
+A `thinSlot` represents a gap between two conductive surfaces. Therefore it must be located at a surface and be defined using line cell intervals or a one-cell-thick strip of surface cell intervals. Surface-defined slots are expanded into one-cell slot segments; branching, wider-than-one-quad strips, isolated quads and four-quad groups are rejected. The signed surface interval orientation is used as the host-face normal, and the mesher must provide a consistent normal orientation along the strip: adjacent coplanar faces with opposite normals are rejected. A slot whose intervals collapse to zero length is accepted and contributes no components. Its `<width>` is a real number which defines the distance between the surfaces in meters.
 
 The sheet containing the gap may be a `pec` material, an `isotropic` material applied as a surface with non-zero `electricConductivity`, or a `multilayeredSurface` (surface impedance) material.
 
@@ -903,6 +941,8 @@ Using MTLN wires there are some restrictions on the position of the generator:
 MTLN voltage(current) generators can have a series(parallel) resistance, which is optional. In case no value is provided, the resistance default value will be 0.0. for `voltage` generators and 1.0e22 for `current` generators.
 
 If the generator is located at the termination of a wire, the series or parallel `resistance` is added to the connection defined in the corresponding `terminal`. If a current generator is located on a wire intermediate position, its Thévenin equivalent (generator + series resistance) is computed to substitute the current generator.  The per-unit-length properties of the corresponding segment are modified according to the `resistance` of the generator.
+
+Generators at the termination of a wire are solved by ngspice with the XSPICE `filesource` model. Its code models (`*.cm`) are shipped next to the `semba-fdtd` executable and loaded from there unless a `spinit` file has already loaded them; the simulation stops with a fatal error if the circuit cannot be parsed.
 
 #### Sources hardness
 

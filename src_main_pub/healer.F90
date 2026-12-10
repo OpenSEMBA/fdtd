@@ -31,7 +31,7 @@ module CreateMatrices_m
    public CreatePMLmatrix, Readjust, SortInitEndWithIncreasingOrder
    public CreateVolumeMM, CreateSurfaceMM, CreateLineMM
    public CreateSurfaceSlotMM, CreateMagneticSurface
-   public CreateConformalPECVolume
+   public CreateConformalPECVolume, conformalVolumeSpan
    !
     contains
     
@@ -55,6 +55,49 @@ module CreateMatrices_m
         end if
    end subroutine
    
+   function conformalVolumeSpan(volume) result(span)
+      ! Smallest box holding every cell that the conformal volume stamping and the ray-tracing
+      ! fill of CreateConformalPECVolume read or write: the bounding box plus every edge and face
+      ! cell, widened by their stencils (one cell below, two above). Empty volumes return a box
+      ! with XI > XE.
+      type(ConformalMedia_t), intent(in) :: volume
+      type(XYZlimit_t) :: span
+      integer :: j, k
+
+      span = volume%bbox
+      if (associated(volume%edge_media)) then
+         do j = 1, size(volume%edge_media)
+            do k = 1, volume%edge_media(j)%size
+               call extendSpan(volume%edge_media(j)%edges(k)%cell)
+            end do
+         end do
+      end if
+      if (associated(volume%face_media)) then
+         do j = 1, size(volume%face_media)
+            do k = 1, volume%face_media(j)%size
+               call extendSpan(volume%face_media(j)%faces(k)%cell)
+            end do
+         end do
+      end if
+      if (span%XI > span%XE .or. span%YI > span%YE .or. span%ZI > span%ZE) return
+      span%XI = span%XI - 1
+      span%YI = span%YI - 1
+      span%ZI = span%ZI - 1
+      span%XE = span%XE + 2
+      span%YE = span%YE + 2
+      span%ZE = span%ZE + 2
+   contains
+      subroutine extendSpan(cell)
+         integer(kind=4), dimension(3), intent(in) :: cell
+         span%XI = min(span%XI, cell(1))
+         span%XE = max(span%XE, cell(1))
+         span%YI = min(span%YI, cell(2))
+         span%YE = max(span%YE, cell(2))
+         span%ZI = min(span%ZI, cell(3))
+         span%ZE = max(span%ZE, cell(3))
+      end subroutine
+   end function conformalVolumeSpan
+
    subroutine CreateConformalPECVolume (layoutnumber, Mtag, tags, numertag, MMiEx, MMiEy, MMiEz, MMiHx, &
    & MMiHy, MMiHz, Alloc_iEx_XI, Alloc_iEx_XE, Alloc_iEx_YI, Alloc_iEx_YE, &
    & Alloc_iEx_ZI, Alloc_iEx_ZE, Alloc_iEy_XI, Alloc_iEy_XE, Alloc_iEy_YI, Alloc_iEy_YE, Alloc_iEy_ZI, Alloc_iEy_ZE, &
@@ -2129,7 +2172,7 @@ module CreateMatrices_m
                         if (yapuesto) then
                            if ((oldmed /= extraMedium%elementIndex).and.((newepr /= oldepr).or.(newmur /= oldmur).or. &
                            (newsigma /= oldsigma  + extraMedium%sigma ).or.(newsigmam /= oldsigmam + extraMedium%sigmam))) then
-                              call STOPONERROR (layoutnumber,num_procs,'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
+                              call log_msg(LOG_FATAL, 'PREPROCESS', 'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
                            end if
                         else
                            sgg%Med(extraMedium%elementIndex)%epr    = oldepr
@@ -2165,7 +2208,7 @@ module CreateMatrices_m
                         if (yapuesto) then
                            if ((oldmed /= extraMedium%elementIndex).and.((newepr /= oldepr).or.(newmur /= oldmur).or. &
                            (newsigma /= oldsigma  + extraMedium%sigma ).or.(newsigmam /= oldsigmam + extraMedium%sigmam))) then
-                              call STOPONERROR (layoutnumber,num_procs,'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
+                              call log_msg(LOG_FATAL, 'PREPROCESS', 'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
                            end if
                         else
                            sgg%Med(extraMedium%elementIndex)%epr    = oldepr
@@ -2201,7 +2244,7 @@ module CreateMatrices_m
                         if (yapuesto) then
                            if ((oldmed /= extraMedium%elementIndex).and.((newepr /= oldepr).or.(newmur /= oldmur).or. &
                            (newsigma /= oldsigma  + extraMedium%sigma ).or.(newsigmam /= oldsigmam + extraMedium%sigmam))) then
-                              call STOPONERROR (layoutnumber,num_procs,'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
+                              call log_msg(LOG_FATAL, 'PREPROCESS', 'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
                            end if
                         else
                            sgg%Med(extraMedium%elementIndex)%epr    = oldepr
@@ -2237,7 +2280,7 @@ module CreateMatrices_m
                         if (yapuesto) then
                            if ((oldmed /= extraMedium%elementIndex).and.((newepr /= oldepr).or.(newmur /= oldmur).or. &
                            (newsigma /= oldsigma  + extraMedium%sigma ).or.(newsigmam /= oldsigmam + extraMedium%sigmam))) then
-                              call STOPONERROR (layoutnumber,num_procs,'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
+                              call log_msg(LOG_FATAL, 'PREPROCESS', 'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
                            end if
                         else
                            sgg%Med(extraMedium%elementIndex)%epr    = oldepr
@@ -2275,7 +2318,7 @@ module CreateMatrices_m
                         if (yapuesto) then
                            if ((oldmed /= extraMedium%elementIndex).and.((newepr /= oldepr).or.(newmur /= oldmur).or. &
                            (newsigma /= oldsigma  + extraMedium%sigma ).or.(newsigmam /= oldsigmam + extraMedium%sigmam))) then
-                              call STOPONERROR (layoutnumber,num_procs,'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
+                              call log_msg(LOG_FATAL, 'PREPROCESS', 'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
                            end if
                         else
                            sgg%Med(extraMedium%elementIndex)%epr    = oldepr
@@ -2311,7 +2354,7 @@ module CreateMatrices_m
                         if (yapuesto) then
                            if ((oldmed /= extraMedium%elementIndex).and.((newepr /= oldepr).or.(newmur /= oldmur).or. &
                            (newsigma /= oldsigma  + extraMedium%sigma ).or.(newsigmam /= oldsigmam + extraMedium%sigmam))) then
-                              call STOPONERROR (layoutnumber,num_procs,'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
+                              call log_msg(LOG_FATAL, 'PREPROCESS', 'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
                            end if
                         else
                            sgg%Med(extraMedium%elementIndex)%epr    = oldepr
@@ -2347,7 +2390,7 @@ module CreateMatrices_m
                         if (yapuesto) then
                            if ((oldmed /= extraMedium%elementIndex).and.((newepr /= oldepr).or.(newmur /= oldmur).or. &
                            (newsigma /= oldsigma  + extraMedium%sigma ).or.(newsigmam /= oldsigmam + extraMedium%sigmam))) then
-                              call STOPONERROR (layoutnumber,num_procs,'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
+                              call log_msg(LOG_FATAL, 'PREPROCESS', 'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
                            end if
                         else
                            sgg%Med(extraMedium%elementIndex)%epr    = oldepr
@@ -2383,7 +2426,7 @@ module CreateMatrices_m
                         if (yapuesto) then
                            if ((oldmed /= extraMedium%elementIndex).and.((newepr /= oldepr).or.(newmur /= oldmur).or. &
                            (newsigma /= oldsigma  + extraMedium%sigma ).or.(newsigmam /= oldsigmam + extraMedium%sigmam))) then
-                              call STOPONERROR (layoutnumber,num_procs,'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
+                              call log_msg(LOG_FATAL, 'PREPROCESS', 'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
                            end if
                         else
                            sgg%Med(extraMedium%elementIndex)%epr    = oldepr
@@ -2421,7 +2464,7 @@ module CreateMatrices_m
                         if (yapuesto) then
                            if ((oldmed /= extraMedium%elementIndex).and.((newepr /= oldepr).or.(newmur /= oldmur).or. &
                            (newsigma /= oldsigma  + extraMedium%sigma ).or.(newsigmam /= oldsigmam + extraMedium%sigmam))) then
-                              call STOPONERROR (layoutnumber,num_procs,'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
+                              call log_msg(LOG_FATAL, 'PREPROCESS', 'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
                            end if
                         else
                            sgg%Med(extraMedium%elementIndex)%epr    = oldepr
@@ -2457,7 +2500,7 @@ module CreateMatrices_m
                         if (yapuesto) then
                            if ((oldmed /= extraMedium%elementIndex).and.((newepr /= oldepr).or.(newmur /= oldmur).or. &
                            (newsigma /= oldsigma  + extraMedium%sigma ).or.(newsigmam /= oldsigmam + extraMedium%sigmam))) then
-                              call STOPONERROR (layoutnumber,num_procs,'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
+                              call log_msg(LOG_FATAL, 'PREPROCESS', 'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
                            end if
                         else
                            sgg%Med(extraMedium%elementIndex)%epr    = oldepr
@@ -2493,7 +2536,7 @@ module CreateMatrices_m
                         if (yapuesto) then
                            if ((oldmed /= extraMedium%elementIndex).and.((newepr /= oldepr).or.(newmur /= oldmur).or. &
                            (newsigma /= oldsigma  + extraMedium%sigma ).or.(newsigmam /= oldsigmam + extraMedium%sigmam))) then
-                              call STOPONERROR (layoutnumber,num_procs,'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
+                              call log_msg(LOG_FATAL, 'PREPROCESS', 'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
                            end if
                         else
                            sgg%Med(extraMedium%elementIndex)%epr    = oldepr
@@ -2529,7 +2572,7 @@ module CreateMatrices_m
                         if (yapuesto) then
                            if ((oldmed /= extraMedium%elementIndex).and.((newepr /= oldepr).or.(newmur /= oldmur).or. &
                            (newsigma /= oldsigma  + extraMedium%sigma ).or.(newsigmam /= oldsigmam + extraMedium%sigmam))) then
-                              call STOPONERROR (layoutnumber,num_procs,'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
+                              call log_msg(LOG_FATAL, 'PREPROCESS', 'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
                            end if
                         else
                            sgg%Med(extraMedium%elementIndex)%epr    = oldepr
@@ -2571,7 +2614,7 @@ module CreateMatrices_m
                         if (yapuesto) then
                            if ((oldmed /= extraMedium%elementIndex).and.((newepr /= oldepr).or.(newmur /= oldmur).or. &
                            (newsigma /= oldsigma  + extraMedium%sigma ).or.(newsigmam /= oldsigmam + extraMedium%sigmam))) then
-                              call STOPONERROR (layoutnumber,num_procs,'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
+                              call log_msg(LOG_FATAL, 'PREPROCESS', 'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
                            end if
                         else
                            sgg%Med(extraMedium%elementIndex)%epr    = oldepr
@@ -2607,7 +2650,7 @@ module CreateMatrices_m
                         if (yapuesto) then
                            if ((oldmed /= extraMedium%elementIndex).and.((newepr /= oldepr).or.(newmur /= oldmur).or. &
                            (newsigma /= oldsigma  + extraMedium%sigma ).or.(newsigmam /= oldsigmam + extraMedium%sigmam))) then
-                              call STOPONERROR (layoutnumber,num_procs,'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
+                              call log_msg(LOG_FATAL, 'PREPROCESS', 'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
                            end if
                         else
                            sgg%Med(extraMedium%elementIndex)%epr    = oldepr
@@ -2643,7 +2686,7 @@ module CreateMatrices_m
                         if (yapuesto) then
                            if ((oldmed /= extraMedium%elementIndex).and.((newepr /= oldepr).or.(newmur /= oldmur).or. &
                            (newsigma /= oldsigma  + extraMedium%sigma ).or.(newsigmam /= oldsigmam + extraMedium%sigmam))) then
-                              call STOPONERROR (layoutnumber,num_procs,'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
+                              call log_msg(LOG_FATAL, 'PREPROCESS', 'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
                            end if
                         else
                            sgg%Med(extraMedium%elementIndex)%epr    = oldepr
@@ -2679,7 +2722,7 @@ module CreateMatrices_m
                         if (yapuesto) then
                            if ((oldmed /= extraMedium%elementIndex).and.((newepr /= oldepr).or.(newmur /= oldmur).or. &
                            (newsigma /= oldsigma  + extraMedium%sigma ).or.(newsigmam /= oldsigmam + extraMedium%sigmam))) then
-                              call STOPONERROR (layoutnumber,num_procs,'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
+                              call log_msg(LOG_FATAL, 'PREPROCESS', 'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
                            end if
                         else
                            sgg%Med(extraMedium%elementIndex)%epr    = oldepr
@@ -2717,7 +2760,7 @@ module CreateMatrices_m
                         if (yapuesto) then
                            if ((oldmed /= extraMedium%elementIndex).and.((newepr /= oldepr).or.(newmur /= oldmur).or. &
                            (newsigma /= oldsigma  + extraMedium%sigma ).or.(newsigmam /= oldsigmam + extraMedium%sigmam))) then
-                              call STOPONERROR (layoutnumber,num_procs,'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
+                              call log_msg(LOG_FATAL, 'PREPROCESS', 'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
                            end if
                         else
                            sgg%Med(extraMedium%elementIndex)%epr    = oldepr
@@ -2753,7 +2796,7 @@ module CreateMatrices_m
                         if (yapuesto) then
                            if ((oldmed /= extraMedium%elementIndex).and.((newepr /= oldepr).or.(newmur /= oldmur).or. &
                            (newsigma /= oldsigma  + extraMedium%sigma ).or.(newsigmam /= oldsigmam + extraMedium%sigmam))) then
-                              call STOPONERROR (layoutnumber,num_procs,'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
+                              call log_msg(LOG_FATAL, 'PREPROCESS', 'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
                            end if
                         else
                            sgg%Med(extraMedium%elementIndex)%epr    = oldepr
@@ -2789,7 +2832,7 @@ module CreateMatrices_m
                         if (yapuesto) then
                            if ((oldmed /= extraMedium%elementIndex).and.((newepr /= oldepr).or.(newmur /= oldmur).or. &
                            (newsigma /= oldsigma  + extraMedium%sigma ).or.(newsigmam /= oldsigmam + extraMedium%sigmam))) then
-                              call STOPONERROR (layoutnumber,num_procs,'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
+                              call log_msg(LOG_FATAL, 'PREPROCESS', 'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
                            end if
                         else
                            sgg%Med(extraMedium%elementIndex)%epr    = oldepr
@@ -2825,7 +2868,7 @@ module CreateMatrices_m
                         if (yapuesto) then
                            if ((oldmed /= extraMedium%elementIndex).and.((newepr /= oldepr).or.(newmur /= oldmur).or. &
                            (newsigma /= oldsigma  + extraMedium%sigma ).or.(newsigmam /= oldsigmam + extraMedium%sigmam))) then
-                              call STOPONERROR (layoutnumber,num_procs,'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
+                              call log_msg(LOG_FATAL, 'PREPROCESS', 'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
                            end if
                         else
                            sgg%Med(extraMedium%elementIndex)%epr    = oldepr
@@ -2863,7 +2906,7 @@ module CreateMatrices_m
                         if (yapuesto) then
                            if ((oldmed /= extraMedium%elementIndex).and.((newepr /= oldepr).or.(newmur /= oldmur).or. &
                            (newsigma /= oldsigma  + extraMedium%sigma ).or.(newsigmam /= oldsigmam + extraMedium%sigmam))) then
-                              call STOPONERROR (layoutnumber,num_procs,'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
+                              call log_msg(LOG_FATAL, 'PREPROCESS', 'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
                            end if
                         else
                            sgg%Med(extraMedium%elementIndex)%epr    = oldepr
@@ -2899,7 +2942,7 @@ module CreateMatrices_m
                         if (yapuesto) then
                            if ((oldmed /= extraMedium%elementIndex).and.((newepr /= oldepr).or.(newmur /= oldmur).or. &
                            (newsigma /= oldsigma  + extraMedium%sigma ).or.(newsigmam /= oldsigmam + extraMedium%sigmam))) then
-                              call STOPONERROR (layoutnumber,num_procs,'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
+                              call log_msg(LOG_FATAL, 'PREPROCESS', 'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
                            end if
                         else
                            sgg%Med(extraMedium%elementIndex)%epr    = oldepr
@@ -2935,7 +2978,7 @@ module CreateMatrices_m
                         if (yapuesto) then
                            if ((oldmed /= extraMedium%elementIndex).and.((newepr /= oldepr).or.(newmur /= oldmur).or. &
                            (newsigma /= oldsigma  + extraMedium%sigma ).or.(newsigmam /= oldsigmam + extraMedium%sigmam))) then
-                              call STOPONERROR (layoutnumber,num_procs,'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
+                              call log_msg(LOG_FATAL, 'PREPROCESS', 'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
                            end if
                         else
                            sgg%Med(extraMedium%elementIndex)%epr    = oldepr
@@ -2971,7 +3014,7 @@ module CreateMatrices_m
                         if (yapuesto) then
                            if ((oldmed /= extraMedium%elementIndex).and.((newepr /= oldepr).or.(newmur /= oldmur).or. &
                            (newsigma /= oldsigma  + extraMedium%sigma ).or.(newsigmam /= oldsigmam + extraMedium%sigmam))) then
-                              call STOPONERROR (layoutnumber,num_procs,'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
+                              call log_msg(LOG_FATAL, 'PREPROCESS', 'Multilayer corrected PML unsupported. Relaunch without -pmlcorr')
                            end if
                         else
                            sgg%Med(extraMedium%elementIndex)%epr    = oldepr

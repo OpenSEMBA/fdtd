@@ -12,6 +12,7 @@ module Preprocess_m
    !
    use Report_m
    use NFDETypes_m
+   use fhash, only: fhash_tbl_t, fhash_key
 #ifdef CompileWithMTLN
    use mtln_types_m, only: cable_t, unshielded_multiwire_t
 #endif
@@ -20,6 +21,7 @@ module Preprocess_m
    use FDETYPES_m
    use DMMA_m
    use directoryUtils_m, only: file_has_samples
+   use memoryBudget_m, only: check_memory_budget
    use conformal_media_m, F_X => FACE_X, F_Y => FACE_Y, F_Z => FACE_Z, E_X => EDGE_X, E_Y => EDGE_Y, E_Z => EDGE_Z
    implicit none
 !!!module global variables
@@ -30,10 +32,11 @@ module Preprocess_m
    !
    public read_geomData, read_limits_nogeom,AssigLossyOrPECtoNodes,searchtag
   public checkDielectricTagForDuplicate, checkAnimatedTagForDuplicate, checkLossyTagForDuplicate
+   public expandSurfaceThinSlots
    !
    ! Information about a thin slot component that is only known after the PEC
    ! has been stamped into the media matrices: the normal of the PEC plane
-   ! that contains it. It is kept outside ThinSlotComp_t so that the parsed
+   ! that contains it. It is kept outside ThinSlotComp_t so that the
    ! component preserves the signed direction coming from the input.
    type :: thinSlotPreprocessed_t
       integer(kind=4), allocatable :: normal(:)
@@ -55,6 +58,9 @@ contains
       logical, intent (inout) :: mibc,SGBC,CLIPREGION,boundwireradius,SGBCDispersive,skindepthpre
       logical, intent (inout) :: createmapvtk
       type(limit_t), dimension(1:6) :: SINPML_fullsize, fullsize
+      type(XYZlimit_t), dimension(1:6) :: global_alloc
+      integer(kind=INTEGERSIZEOFMEDIAMATRICES), parameter :: UNSEEDED_MEDIUM = -1
+      integer(kind=IKINDMTAG), parameter :: TAG_UNSET = -huge(0_IKINDMTAG)
       type(SGGFDTDINFO_t), intent(inout) :: sgg
       character(len=BUFSIZE) :: extraSwitches
 
@@ -122,6 +128,7 @@ contains
       cluz=1.0_RKIND/sqrt(eps0*mu0)
       zvac=sqrt(mu0/eps0)
 !
+      if (associated(this%tSlots)) call expandSurfaceThinSlots(this%tSlots)
       call cuentatags(this,tagtype,layoutnumber,fichin)
 !
       delta=-1 !so that gfortran does not complain about uninitialized variables
@@ -154,7 +161,15 @@ contains
       steps%dx => sgg%dx
       steps%dy => sgg%dy
       steps%dz => sgg%dz
-      call buildConformalMedia(this%conformalRegs, conformal_volumes, conformal_surfaces, conformal_sgbc_surfaces, sgg%alloc, steps)
+      ! Conformal media are built from the global (unsplit) allocation so that every MPI rank
+      ! obtains the same bounding boxes and time-step scaling as a serial run.
+      global_alloc(1:6)%XI = fullsize(1:6)%XI - 1
+      global_alloc(1:6)%XE = fullsize(1:6)%XE + 1
+      global_alloc(1:6)%YI = fullsize(1:6)%YI - 1
+      global_alloc(1:6)%YE = fullsize(1:6)%YE + 1
+      global_alloc(1:6)%ZI = fullsize(1:6)%ZI - 1
+      global_alloc(1:6)%ZE = fullsize(1:6)%ZE + 1
+      call buildConformalMedia(this%conformalRegs, conformal_volumes, conformal_surfaces, conformal_sgbc_surfaces, global_alloc, steps)
       sgg%dt = changeTimeStepIfConformalNeeded(sgg%dt)
       if (associated(this%conformalRegs%volumes)) then
          volume_side_maps = buildSideMaps(this%conformalRegs%volumes)
@@ -448,7 +463,7 @@ contains
             if (Abs(px*ex+py*ey+pz*ez) >= 1e-4) then
                write(buff,*) 'NO TEM PLANEWAVE',ex,ey,ez,px,py,pz,(px*ex+py*ey+pz*ez),this%plnSrc%collection(i)%alpha,  &
                   this%plnSrc%collection(i)%beta,this%plnSrc%collection(i)%theta,this%plnSrc%collection(i)%phi
-               call STOPONERROR(layoutnumber,num_procs,buff)
+               call log_msg(LOG_FATAL, 'PREPROCESS', buff)
             end if
             !
             sgg%PlaneWave(i)%px(1) = px
@@ -912,7 +927,7 @@ contains
          else if (this%DielRegs%lins(i)%diode) then
 !!!27/08/15 diodes not yet supported
             write(buff, '(a)')    'Lumped Diodes currently unsupported. .'
-            call STOPONERROR(layoutnumber,num_procs,buff)
+            call log_msg(LOG_FATAL, 'PREPROCESS', buff)
 !!!
             sgg%Med(contamedia)%Is%Lumped = .true.
             sgg%Med(contamedia)%Is%lossy = .true. !important that if it is lumped this is set to lossy so that thin-wires does the bonding correctly !bug agb 120123 test_GGGbugresis_wire_stoch_foragasconbug
@@ -933,7 +948,7 @@ contains
             sgg%Med(contamedia)%Is%Lumped = .false.
             if (.not. this%DielRegs%lins(i)%plain) then
                write(buff, '(a)')    'Buggy error 1 in preprocess lumped. .'
-               call STOPONERROR(layoutnumber,num_procs,buff)
+               call log_msg(LOG_FATAL, 'PREPROCESS', buff)
             end if
          end if
 !!!end lumped
@@ -1309,7 +1324,7 @@ contains
                   !
                   if ((this%LossyThinSurfs%cs(j)%numLayers >1).and.SGBCDispersive) then
                      write(buff, *)    'ERROR in SGBCs Number of layers >1 still unsupported for SGBCDispersive. '
-                     call StopOnError (0,0,buff)
+                     call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                   end if
                   !
                   allocate(sgg%Med(contamedia)%Multiport(1)%epr(1:this%LossyThinSurfs%cs(j)%numLayers), &
@@ -1331,18 +1346,18 @@ contains
                   !!!!!!!!it was wrong before. bug summer 140815
                   if(.not.((pointXI>=sgg%allocDxI).and.(pointXI<=sgg%allocDxE))) then
                      pointXI= sgg%allocDxI
-                     write(buff, *)    'ERROR: precompo 2: Readjusting composite init point. Only ignore if parts of the geometry fall out of the the domain deliberately (only if manual clipping)',pointXI,pointYI,pointZI,sgg%allocDxI,sgg%allocDyI,sgg%allocDzI
-                     call WarnErrReport (buff,.TRUE.)
+                     write(buff, *)    'precompo 2: Readjusting composite init point. Only ignore if parts of the geometry fall out of the the domain deliberately (only if manual clipping)',pointXI,pointYI,pointZI,sgg%allocDxI,sgg%allocDyI,sgg%allocDzI
+                     call log_msg(LOG_ERROR, 'PREPROCESS', buff)
                   end if
                   if(.not.((pointYI>=sgg%allocDyI).and.(pointYI<=sgg%allocDyE))) then
                      pointYI= sgg%allocDyI
-                     write(buff, *)    'ERROR: precompo 2: Readjusting composite init point. Only ignore if parts of the geometry fall out of the the domain deliberately (only if manual clipping)',pointXI,pointYI,pointZI,sgg%allocDxI,sgg%allocDyI,sgg%allocDzI
-                     call WarnErrReport (buff,.TRUE.)
+                     write(buff, *)    'precompo 2: Readjusting composite init point. Only ignore if parts of the geometry fall out of the the domain deliberately (only if manual clipping)',pointXI,pointYI,pointZI,sgg%allocDxI,sgg%allocDyI,sgg%allocDzI
+                     call log_msg(LOG_ERROR, 'PREPROCESS', buff)
                   end if
                   if(.not.((pointZI>=sgg%allocDzI).and.(pointZI<=sgg%allocDzE))) then
                      pointZI= sgg%allocDzI
-                     write(buff, *)    'ERROR: precompo 2: Readjusting composite init point. Only ignore if parts of the geometry fall out of the the domain deliberately (only if manual clipping)',pointXI,pointYI,pointZI,sgg%allocDxI,sgg%allocDyI,sgg%allocDzI
-                     call WarnErrReport (buff,.TRUE.)
+                     write(buff, *)    'precompo 2: Readjusting composite init point. Only ignore if parts of the geometry fall out of the the domain deliberately (only if manual clipping)',pointXI,pointYI,pointZI,sgg%allocDxI,sgg%allocDyI,sgg%allocDzI
+                     call log_msg(LOG_ERROR, 'PREPROCESS', buff)
                   end if
                   isInside = (pointXI>=sgg%allocDxI).and.(pointXI<=sgg%allocDxE).and. &
                      (pointYI>=sgg%allocDyI).and.(pointYI<=sgg%allocDyE).and. &
@@ -1358,11 +1373,11 @@ contains
                         delta=(sgg%DZ(pointZI)+sgg%Dz(pointZI-1))/2.0_RKIND
                       case default
                         write(buff, '(a)')    'Buggy error 1 in preprocess composites. .'
-                        call STOPONERROR(layoutnumber,num_procs,buff)
+                        call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                      end select
                   else
                      write(buff, '(a)')    'Buggy error 2 in preprocess composites. .'
-                     call STOPONERROR(layoutnumber,num_procs,buff)
+                     call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                   end if
                   sgg%Med(contamedia)%Multiport(1)%numLayers = this%LossyThinSurfs%cs(j)%numLayers
                   !the specified one
@@ -1390,7 +1405,7 @@ contains
                   rdummy=maxval(abs(this%LossyThinSurfs%cs(j)%MU_devia))+maxval(abs(this%LossyThinSurfs%cs(j)%SigmaM_devia))
                   if (rdummy>1.0e-15_RKIND) then
                      write(buff, '(a)')    'Non null deviations found in sigmam or mu in composites. Still unsupported.'
-                     call STOPONERROR(layoutnumber,num_procs,buff)
+                     call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                   end if
 
                   !!!
@@ -1408,7 +1423,7 @@ contains
                      if (SGBCDispersive)   sgg%Med(contamedia)%Is%SGBCDispersive = .TRUE.
                   else
                      write(buff, '(a)')    'Some -mibc -sgbc switch should be used for Composites.'
-                     call STOPONERROR(layoutnumber,num_procs,buff)
+                     call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                   end if
                   sgg%Med(contamedia)%Is%DIELECTRIC = .FALSE.
 
@@ -1439,7 +1454,7 @@ contains
 
                      if (.not.(errnofile1.or.(errnofile2.and.errnofile3.and.errnofile4))) then
                         buff='Neither New nor Old style mibc FILE '//trim(adjustl(multiportfile2))//' EXISTS.'
-                        call WarnErrReport (buff,.TRUE.)
+                        call log_msg(LOG_ERROR, 'PREPROCESS', buff)
                      end if
                   end if
                   !
@@ -1504,8 +1519,8 @@ contains
                   !
 
                   if (this%LossyThinSurfs%cs(j)%numLayers >1) then
-                     write(buff, '(a)')    'pre1_ERROR:  Anisotropic multiport materials unsupported for multilayered structures.'
-                     call WarnErrReport (buff,.TRUE.)
+                     write(buff, '(a)')    'Anisotropic multiport materials unsupported for multilayered structures.'
+                     call log_msg(LOG_ERROR, 'PREPROCESS', buff)
                   end if
                   pointXI = Max (gridPoint%XI, Min(BoundingBox%XI, BoundingBox%XE)) !copied from healer
                   pointYI = Max (gridPoint%YI, Min(BoundingBox%YI, BoundingBox%YE))
@@ -1514,8 +1529,8 @@ contains
                   if(.not.((pointXI>=sgg%allocDxI).and.(pointXI<=sgg%allocDxE))) pointXI= sgg%allocDxI
                   if(.not.((pointYI>=sgg%allocDyI).and.(pointYI<=sgg%allocDyE))) pointYI= sgg%allocDyI
                   if(.not.((pointZI>=sgg%allocDzI).and.(pointZI<=sgg%allocDzE))) pointZI= sgg%allocDzI
-                  write(buff, '(a)')    'ERROR: precompo 2: Readjusting composite init point. Only ignore if parts of the geometry fall out of the the domain deliberately (only if manual clipping)'
-                  call WarnErrReport (buff,.TRUE.)
+                  write(buff, '(a)')    'precompo 2: Readjusting composite init point. Only ignore if parts of the geometry fall out of the the domain deliberately (only if manual clipping)'
+                  call log_msg(LOG_ERROR, 'PREPROCESS', buff)
 
                   isInside = (pointXI>=sgg%allocDxI).and.(pointXI<=sgg%allocDxE).and. &
                      (pointYI>=sgg%allocDyI).and.(pointYI<=sgg%allocDyE).and. &
@@ -1531,11 +1546,11 @@ contains
                         delta=(sgg%DZ(pointZI)+sgg%Dz(pointZI-1))/2.0_RKIND
                       case default
                         write(buff, '(a)')    'Buggy error 1 in preprocess composites. .'
-                        call STOPONERROR(layoutnumber,num_procs,buff)
+                        call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                      end select
                   else
                      write(buff, '(a)')    'Buggy error 2 in preprocess composites. .'
-                     call STOPONERROR(layoutnumber,num_procs,buff)
+                     call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                   end if
                   sgg%Med(contamedia)%AnisMultiport(1)%Multiportdir = this%LossyThinSurfs%cs(j)%C(i)%or
                   sgg%Med(contamedia)%AnisMultiport(1)%epr    = this%LossyThinSurfs%cs(j)%eps / Eps0
@@ -1554,7 +1569,7 @@ contains
                      sgg%Med(contamedia)%Is%Lossy = .TRUE.
                   else
                      write(buff, '(a)')    'Some -mibc -sgbc switch should be used for Anisotropic Composites.'
-                     call STOPONERROR(layoutnumber,num_procs,buff)
+                     call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                   end if
 
                   sgg%Med(contamedia)%Is%DIELECTRIC = .FALSE.
@@ -1888,7 +1903,7 @@ contains
             +abs(sgg%Med(contamedia)%wire(1)%Series_C_LeftEnd_devia)
          if (rdummy>1.0e-15_RKIND) then
             write(buff, '(a)')    'Non null deviations found in L, C or radius in wires stoch. Still unsupported.'
-            call STOPONERROR(layoutnumber,num_procs,buff)
+            call log_msg(LOG_FATAL, 'PREPROCESS', buff)
          end if
 !end stoch
          !
@@ -2028,20 +2043,20 @@ contains
                 case (IEX)
                   if ((media%sggMiEx(i,j,k) ==0).or.(sgg%med(media%sggMiEx(i,j,k))%is%PEC)) then
                      paraerrhilo=.true.
-                     write(buff, '(a,i7,3i5,a)')    'pre1_WARNING:   x-WIRE at ',OrigIndex, i, j, k,' embedded within PEC'
-                     if (verbose) call WarnErrReport (buff)
+                     write(buff, '(a,i7,3i5,a)')    'x-WIRE at ',OrigIndex, i, j, k,' embedded within PEC'
+                     if (verbose) call log_msg(LOG_INFO, 'PREPROCESS', buff)
                   else if (media%sggMiEx(i,j,k) /= 1) then
                      islossy = (sgg%Med(media%sggMiEx(i,j,k))%Sigma /= 0.0_RKIND)
                      if (islossy) then
                         paraerrhilo=.true.
-                        write(buff, '(a,i7,3i5,a,i5)') 'pre1_WARNING: x-WIRE at ',OrigIndex, i, j, k, &
+                        write(buff, '(a,i7,3i5,a,i5)') 'x-WIRE at ',OrigIndex, i, j, k, &
                            ' embedded within LOSSY medium ', &
                            media%sggMiEx(i,j,k)
                      else
-                        write(buff, '(a,i7,3i5,a,i5)') 'pre1_WARNING: x-WIRE at ',OrigIndex, i, j, k,' embedded within medium ', &
+                        write(buff, '(a,i7,3i5,a,i5)') 'x-WIRE at ',OrigIndex, i, j, k,' embedded within medium ', &
                            media%sggMiEx(i,j,k)
                      end if
-                     if (verbose) call WarnErrReport (buff)
+                     if (verbose) call log_msg(LOG_INFO, 'PREPROCESS', buff)
                   end if
                   if ((((media%sggMiEy(i  ,j,k) ==0).or.(sgg%med(media%sggMiEy(i  ,j,k))%is%PEC)).or. &
                      ((media%sggMiEz(i  ,j,k) ==0).or.(sgg%med(media%sggMiEz(i  ,j,k))%is%PEC)).or. &
@@ -2050,9 +2065,9 @@ contains
                   &     ((media%sggMiEx(i  ,j,k) /=0).and.(.not.(sgg%med(media%sggMiEx(i  ,j,k))%is%PEC)))) then
                      if ((i1 /= 1) .and. (i1 /= tama2)) then !only LeftEnd and RightEnd may touch
                         paraerrhilo=.true.
-                        write(buff, '(a,i7,3i5,a)')    'pre1_WARNING:   intermediate node of x-WIRE at  ',OrigIndex, i, j, k, &
+                        write(buff, '(a,i7,3i5,a)')    'intermediate node of x-WIRE at  ',OrigIndex, i, j, k, &
                            ' touching PEC'
-                        if (verbose) call WarnErrReport (buff)
+                        if (verbose) call log_msg(LOG_INFO, 'PREPROCESS', buff)
                      else
                         continue
                         !write(buff, '(a,i7,3i5,a)')    'A node of terminal x-WIRE at ',OrigIndex, i, j, k,' touching PEC'
@@ -2065,9 +2080,9 @@ contains
                   &         ((media%sggMiEx(i  ,j,k) /=0).and.(.not.(sgg%med(media%sggMiEx(i  ,j,k))%is%PEC)))) then
                      if ((i1 /= 1) .and. (i1 /= tama2)) then !only LeftEnd and RightEnd may touch
                         paraerrhilo=.true.
-                        write(buff, '(a,i7,3i5,a)')    'pre1_WARNING:   intermediate node of x-WIRE at  ',OrigIndex, i+1, j, k, &
+                        write(buff, '(a,i7,3i5,a)')    'intermediate node of x-WIRE at  ',OrigIndex, i+1, j, k, &
                            ' touching PEC'
-                        if (verbose) call WarnErrReport (buff)
+                        if (verbose) call log_msg(LOG_INFO, 'PREPROCESS', buff)
                      else
                         continue
                         !write(buff, '(a,i7,3i5,a)')    'A node of terminal x-WIRE at ',OrigIndex, i+1, j, k,' touching PEC'
@@ -2075,41 +2090,41 @@ contains
                      end if
                   else if (((media%sggMiEy(i  ,j,k) /= 1)).and. &
                      (media%sggMiEx(i  ,j,k) == 1)) then
-                     write(buff, '(a,i7,3i5,a,i5)') 'pre1_WARNING: x-WIRE at ',OrigIndex, i, j, k,' touching medium ', &
+                     write(buff, '(a,i7,3i5,a,i5)') 'x-WIRE at ',OrigIndex, i, j, k,' touching medium ', &
                      &                                  media%sggMiEy(i,j,k)
-                     if (verbose) call WarnErrReport (buff)
+                     if (verbose) call log_msg(LOG_INFO, 'PREPROCESS', buff)
                   else if (((media%sggMiEz(i  ,j,k) /= 1)).and. &
                      (media%sggMiEx(i  ,j,k) == 1)) then
-                     write(buff, '(a,i7,3i5,a,i5)') 'pre1_WARNING: x-WIRE at ',OrigIndex, i, j, k,' touching medium ', &
+                     write(buff, '(a,i7,3i5,a,i5)') 'x-WIRE at ',OrigIndex, i, j, k,' touching medium ', &
                      &                                  media%sggMiEz(i,j,k)
-                     if (verbose) call WarnErrReport (buff)
+                     if (verbose) call log_msg(LOG_INFO, 'PREPROCESS', buff)
                   else if (((media%sggMiEy(i+1,j,k) /= 1)).and. &
                      (media%sggMiEx(i  ,j,k) == 1)) then
-                     write(buff, '(a,i7,3i5,a,i5)') 'pre1_WARNING: x-WIRE at ',OrigIndex, i+1, j, k,' touching medium ', &
+                     write(buff, '(a,i7,3i5,a,i5)') 'x-WIRE at ',OrigIndex, i+1, j, k,' touching medium ', &
                      &                                  media%sggMiEy(i+1,j,k)
-                     if (verbose) call WarnErrReport (buff)
+                     if (verbose) call log_msg(LOG_INFO, 'PREPROCESS', buff)
                   else if (((media%sggMiEz(i+1,j,k) /= 1)).and. &
                      (media%sggMiEx(i  ,j,k) == 1)) then
-                     write(buff, '(a,i7,3i5,a,i5)') 'pre1_WARNING: x-WIRE at ',OrigIndex, i+1, j, k,' touching medium ', &
+                     write(buff, '(a,i7,3i5,a,i5)') 'x-WIRE at ',OrigIndex, i+1, j, k,' touching medium ', &
                      &                                  media%sggMiEz(i+1,j,k)
-                     if (verbose) call WarnErrReport (buff)
+                     if (verbose) call log_msg(LOG_INFO, 'PREPROCESS', buff)
                   end if
                 case (IEY)
                   if ((media%sggMiEy(i,j,k) ==0).or.(sgg%med(media%sggMiEy(i,j,k))%is%PEC)) then
                      paraerrhilo=.true.
-                     write(buff, '(a,i7,3i5,a)')    'pre1_WARNING:   y-WIRE at ',OrigIndex, i, j, k,' embedded within PEC'
-                     if (verbose) call WarnErrReport (buff)
+                     write(buff, '(a,i7,3i5,a)')    'y-WIRE at ',OrigIndex, i, j, k,' embedded within PEC'
+                     if (verbose) call log_msg(LOG_INFO, 'PREPROCESS', buff)
                   else if (media%sggMiEy(i,j,k) /= 1) then
                      islossy = (sgg%Med(media%sggMiEy(i,j,k))%Sigma /= 0.0_RKIND)
                      if (islossy) then
                         paraerrhilo=.true.
-                        write(buff, '(a,i7,3i5,a,i5)') 'pre1_WARNING: Y-WIRE at ',OrigIndex, i, j, k,' embedded within LOSSY medium ', &
+                        write(buff, '(a,i7,3i5,a,i5)') 'Y-WIRE at ',OrigIndex, i, j, k,' embedded within LOSSY medium ', &
                            media%sggMiEY(i,j,k)
                      else
-                        write(buff, '(a,i7,3i5,a,i5)') 'pre1_WARNING: y-WIRE at ',OrigIndex, i, j, k,' embedded within medium ', &
+                        write(buff, '(a,i7,3i5,a,i5)') 'y-WIRE at ',OrigIndex, i, j, k,' embedded within medium ', &
                            media%sggMiEy(i,j,k)
                      end if
-                     if (verbose) call WarnErrReport (buff)
+                     if (verbose) call log_msg(LOG_INFO, 'PREPROCESS', buff)
                   end if
                   if ((((media%sggMiEx(i,j  ,k) ==0).or.(sgg%med(media%sggMiEx(i,j  ,k))%is%PEC)).or. &
                      ((media%sggMiEz(i,j,k) ==0).or.(sgg%med(media%sggMiEz(i,j,k))%is%PEC)).or. &
@@ -2118,9 +2133,9 @@ contains
                   &     ((media%sggMiEy(i,j  ,k) /=0).and.(.not.(sgg%med(media%sggMiEy(i,j  ,k))%is%PEC)))) then
                      if ((i1 /= 1) .and. (i1 /= tama2)) then !only LeftEnd and RightEnd may touch
                         paraerrhilo=.true.
-                        write(buff, '(a,i7,3i5,a)')    'pre1_WARNING:   intermediate node of y-WIRE at ',OrigIndex, i, j, k, &
+                        write(buff, '(a,i7,3i5,a)')    'intermediate node of y-WIRE at ',OrigIndex, i, j, k, &
                            ' touching PEC'
-                        if (verbose) call WarnErrReport (buff)
+                        if (verbose) call log_msg(LOG_INFO, 'PREPROCESS', buff)
                      else
                         continue
                         !write(buff, '(a,i7,3i5,a)')    'A node of terminal x-WIRE at ',OrigIndex, i, j, k,' touching PEC'
@@ -2133,9 +2148,9 @@ contains
                   &         ((media%sggMiEy(i,j  ,k) /=0).and.(.not.(sgg%med(media%sggMiEy(i,j  ,k))%is%PEC)))) then
                      if ((i1 /= 1) .and. (i1 /= tama2)) then !only LeftEnd and RightEnd may touch
                         paraerrhilo=.true.
-                        write(buff, '(a,i7,3i5,a)')    'pre1_WARNING:   intermediate node of y-WIRE at ',OrigIndex, i, j+1, k, &
+                        write(buff, '(a,i7,3i5,a)')    'intermediate node of y-WIRE at ',OrigIndex, i, j+1, k, &
                            ' touching PEC'
-                        if (verbose) call WarnErrReport (buff)
+                        if (verbose) call log_msg(LOG_INFO, 'PREPROCESS', buff)
                      else
                         continue
                         !write(buff, '(a,i7,3i5,a)')    'A node of terminal x-WIRE at ',OrigIndex, i, j+1, k,' touching PEC'
@@ -2143,42 +2158,42 @@ contains
                      end if
                   else if (((media%sggMiEx(i,j  ,k) /= 1)).and. &
                   &         (media%sggMiEy(i,j  ,k) == 1)) then
-                     write(buff, '(a,i7,3i5,a,i5)') 'pre1_WARNING: y-WIRE at ',OrigIndex, i, j, k,' touching medium ', &
+                     write(buff, '(a,i7,3i5,a,i5)') 'y-WIRE at ',OrigIndex, i, j, k,' touching medium ', &
                      &                                  media%sggMiEx(i,j,k)
-                     if (verbose) call WarnErrReport (buff)
+                     if (verbose) call log_msg(LOG_INFO, 'PREPROCESS', buff)
                   else if (((media%sggMiEz(i,j  ,k) /= 1)).and. &
                   &         (media%sggMiEy(i,j  ,k) == 1)) then
-                     write(buff, '(a,i7,3i5,a,i5)') 'pre1_WARNING: y-WIRE at ',OrigIndex, i, j, k,' touching medium ', &
+                     write(buff, '(a,i7,3i5,a,i5)') 'y-WIRE at ',OrigIndex, i, j, k,' touching medium ', &
                      &                                  media%sggMiEz(i,j,k)
-                     if (verbose) call WarnErrReport (buff)
+                     if (verbose) call log_msg(LOG_INFO, 'PREPROCESS', buff)
                   else if (((media%sggMiEx(i,j+1,k) /= 1)).and. &
                   &         (media%sggMiEy(i,j  ,k) == 1)) then
-                     write(buff, '(a,i7,3i5,a,i5)') 'pre1_WARNING: y-WIRE at ',OrigIndex, i, j+1, k,' touching medium ', &
+                     write(buff, '(a,i7,3i5,a,i5)') 'y-WIRE at ',OrigIndex, i, j+1, k,' touching medium ', &
                      &                                  media%sggMiEx(i,j+1,k)
-                     if (verbose) call WarnErrReport (buff)
+                     if (verbose) call log_msg(LOG_INFO, 'PREPROCESS', buff)
                   else if (((media%sggMiEz(i,j+1,k) /= 1)).and. &
                   &         (media%sggMiEy(i,j  ,k) == 1)) then
-                     write(buff, '(a,i7,3i5,a,i5)') 'pre1_WARNING: y-WIRE at ',OrigIndex, i, j+1, k,' touching medium ', &
+                     write(buff, '(a,i7,3i5,a,i5)') 'y-WIRE at ',OrigIndex, i, j+1, k,' touching medium ', &
                      &                                  media%sggMiEz(i,j+1,k)
-                     if (verbose) call WarnErrReport (buff)
+                     if (verbose) call log_msg(LOG_INFO, 'PREPROCESS', buff)
                   end if
                 case (IEZ)
                   if ((media%sggMiEz(i,j,k) ==0).or.(sgg%med(media%sggMiEz(i,j,k))%is%PEC)) then
                      paraerrhilo=.true.
-                     write(buff, '(a,i7,3i5,a)')    'pre1_WARNING:   z-WIRE at ',OrigIndex, i, j, k,' embedded within PEC'
-                     if (verbose) call WarnErrReport (buff)
+                     write(buff, '(a,i7,3i5,a)')    'z-WIRE at ',OrigIndex, i, j, k,' embedded within PEC'
+                     if (verbose) call log_msg(LOG_INFO, 'PREPROCESS', buff)
                   else if (media%sggMiEz(i,j,k) /= 1) then
                      islossy = (sgg%Med(media%sggMiEz(i,j,k))%Sigma /= 0.0_RKIND)
                      if (islossy) then
                         paraerrhilo=.true.
-                        write(buff, '(a,i7,3i5,a,i5)') 'pre1_WARNING: Y-WIRE at ',OrigIndex, i, j, k, &
+                        write(buff, '(a,i7,3i5,a,i5)') 'Y-WIRE at ',OrigIndex, i, j, k, &
                            ' embedded within LOSSY medium ', &
                            media%sggMiEz(i,j,k)
                      else
-                        write(buff, '(a,i7,3i5,a,i5)') 'pre1_WARNING: z-WIRE at ',OrigIndex, i, j, k,' embedded within medium ', &
+                        write(buff, '(a,i7,3i5,a,i5)') 'z-WIRE at ',OrigIndex, i, j, k,' embedded within medium ', &
                            media%sggMiEz(i,j,k)
                      end if
-                     if (verbose) call WarnErrReport (buff)
+                     if (verbose) call log_msg(LOG_INFO, 'PREPROCESS', buff)
                   end if
                   if ((((media%sggMiEx(i,j,k) ==0).or.(sgg%med(media%sggMiEx(i,j,k))%is%PEC)).or. &
                      ((media%sggMiEy(i,j,k) ==0).or.(sgg%med(media%sggMiEy(i,j,k))%is%PEC)).or. &
@@ -2187,9 +2202,9 @@ contains
                   &     ((media%sggMiEz(i,j,k) /=0).and.(.not.(sgg%med(media%sggMiEz(i,j,k))%is%PEC)))) then
                      if ((i1 /= 1) .and. (i1 /= tama2)) then !only LeftEnd and RightEnd may touch
                         paraerrhilo=.true.
-                        write(buff, '(a,i7,3i5,a)')    'pre1_WARNING:   intermediate node of z-WIRE at ',OrigIndex, i, j, k, &
+                        write(buff, '(a,i7,3i5,a)')    'intermediate node of z-WIRE at ',OrigIndex, i, j, k, &
                            ' touching PEC'
-                        if (verbose)  call WarnErrReport (buff)
+                        if (verbose)  call log_msg(LOG_INFO, 'PREPROCESS', buff)
                      else
                         continue
                         !write(buff, '(a,i7,3i5,a)')    'A node of terminal x-WIRE at ',OrigIndex, i, j, k,' touching PEC'
@@ -2202,9 +2217,9 @@ contains
                   &         (((media%sggMiEz(i,j,k) /=0).and.(.not.(sgg%med(media%sggMiEz(i,j,k))%is%PEC))).or.(.not.(sgg%med(media%sggMiEz(i,j,k))%is%PEC)))) then
                      if ((i1 /= 1) .and. (i1 /= tama2)) then !only LeftEnd and RightEnd may touch
                         paraerrhilo=.true.
-                        write(buff, '(a,i7,3i5,a)')    'pre1_WARNING:   intermediate node of z-WIRE at ',OrigIndex, i, j, k+1, &
+                        write(buff, '(a,i7,3i5,a)')    'intermediate node of z-WIRE at ',OrigIndex, i, j, k+1, &
                            ' touching PEC'
-                        if (verbose) call WarnErrReport (buff)
+                        if (verbose) call log_msg(LOG_INFO, 'PREPROCESS', buff)
                      else
                         continue
                         !write(buff, '(a,i7,3i5,a)')    'A node of terminal x-WIRE at ',OrigIndex, i, j, k+1,' touching PEC'
@@ -2212,24 +2227,24 @@ contains
                      end if
                   else if (((media%sggMiEx(i,j,k) /= 1)).and. &
                   &         (media%sggMiEz(i,j,k) == 1)) then
-                     write(buff, '(a,i7,3i5,a,i5)') 'pre1_WARNING: z-WIRE at ',OrigIndex, i, j, k,' touching medium ', &
+                     write(buff, '(a,i7,3i5,a,i5)') 'z-WIRE at ',OrigIndex, i, j, k,' touching medium ', &
                      &                                  media%sggMiEx(i,j,k)
-                     if (verbose) call WarnErrReport (buff)
+                     if (verbose) call log_msg(LOG_INFO, 'PREPROCESS', buff)
                   else if (((media%sggMiEy(i,j,k) /= 1)).and. &
                   &         (media%sggMiEz(i,j,k) == 1)) then
-                     write(buff, '(a,i7,3i5,a,i5)') 'pre1_WARNING: z-WIRE at ',OrigIndex, i, j, k,' touching medium ', &
+                     write(buff, '(a,i7,3i5,a,i5)') 'z-WIRE at ',OrigIndex, i, j, k,' touching medium ', &
                      &                                  media%sggMiEy(i,j,k)
-                     if (verbose) call WarnErrReport (buff)
+                     if (verbose) call log_msg(LOG_INFO, 'PREPROCESS', buff)
                   else if (((media%sggMiEy(i,j,k+1) /= 1)).and. &
                   &         (media%sggMiEz(i,j,k) == 1)) then
-                     write(buff, '(a,i7,3i5,a,i5)') 'pre1_WARNING: z-WIRE at ',OrigIndex, i, j, k,' touching medium ', &
+                     write(buff, '(a,i7,3i5,a,i5)') 'z-WIRE at ',OrigIndex, i, j, k,' touching medium ', &
                      &                                  media%sggMiEy(i,j,k+1)
-                     if (verbose) call WarnErrReport (buff)
+                     if (verbose) call log_msg(LOG_INFO, 'PREPROCESS', buff)
                   else if (((media%sggMiEx(i,j,k+1) /= 1)).and. &
                   &         (media%sggMiEz(i,j,k) == 1)) then
-                     write(buff, '(a,i7,3i5,a,i5)') 'pre1_WARNING: z-WIRE at ',OrigIndex, i, j, k,' touching medium ', &
+                     write(buff, '(a,i7,3i5,a,i5)') 'z-WIRE at ',OrigIndex, i, j, k,' touching medium ', &
                      &                                  media%sggMiEx(i,j,k+1)
-                     if (verbose) call WarnErrReport (buff)
+                     if (verbose) call log_msg(LOG_INFO, 'PREPROCESS', buff)
                   end if
                end select
             end if
@@ -2294,8 +2309,8 @@ contains
                   ((this%twires%TW(j)%TWC(i)%k).eq.(this%twires%TW(j)%TWC(i-1)%k)).and. &
                   ((this%twires%TW(j)%TWC(i)%D).eq.(this%twires%TW(j)%TWC(i-1)%D))) then
                   sgg%Med(contamedia)%wire(1)%numsegmentos = 1
-                  write(buff, '(a,1i7,a)')    'pre1_SEVEREWARNING: removing a repeteated segment from a 2-segment wire. Index= ',this%twires%TW(j)%TWC(i)%nd,'. Double check that no wire probes was attached to it'
-                  call WarnErrReport (buff)
+                  write(buff, '(a,1i7,a)')    'removing a repeteated segment from a 2-segment wire. Index= ',this%twires%TW(j)%TWC(i)%nd,'. Double check that no wire probes was attached to it'
+                  call log_msg(LOG_WARN, 'PREPROCESS', buff)
                   exit hilosbarre
                end if
             end if
@@ -2374,7 +2389,7 @@ contains
                end if
             else if (trim(adjustl(this%twires%TW(j)%TWC(i)%SRCTYPE)) /= 'None') then
                write(buff,*) 'WRONG type of wire source '//trim(adjustl(this%twires%TW(j)%TWC(i)%SRCTYPE))
-               call stoponerror (layoutnumber,num_procs,buff)
+               call log_msg(LOG_FATAL, 'PREPROCESS', buff)
             end if
          end do hilosbarre
          sgg%Med(contamedia)%wire(1)%NUMVOLTAGESOURCES=CONTAVOLT
@@ -2525,24 +2540,14 @@ contains
                sgg%Med(contamedia)%SlantedWire(1)%nodes(i)%Isource%sourceFile%name = trim (adjustl(this%swires%SW(j)%swc(i)%SRCFILE))
             else if (trim(adjustl(this%swires%SW(j)%swc(i)%SRCTYPE)) /= 'None') then
                write(buff,*) 'WRONG type of wire source '//trim(adjustl(this%swires%SW(j)%swc(i)%SRCTYPE))
-               call stoponerror (layoutnumber,num_procs,buff)
+               call log_msg(LOG_FATAL, 'PREPROCESS', buff)
             end if
          end do
       end do
       !END SLANTED WIRES
 
       do j = 1, ubound(conformal_volumes,1)
-
-         call addConformalMedia(sgg, media, conformal_volumes(j), edge_ratios, face_ratios, contamedia, volume_side_maps(j), isVolume)
-         numertag = searchtag(tagtype,conformal_volumes(j)%tag)
-         call CreateConformalPECVolume (layoutnumber, media%sggMtag, tag_numbers, numertag, media%sggMiEx, media%sggMiEy, media%sggMiEz, &
-            & media%sggMiHx, media%sggMiHy, media%sggMiHz,  Alloc_iEx_XI, &
-            & Alloc_iEx_XE, Alloc_iEx_YI, Alloc_iEx_YE, Alloc_iEx_ZI, Alloc_iEx_ZE, Alloc_iEy_XI, Alloc_iEy_XE, Alloc_iEy_YI, &
-            & Alloc_iEy_YE, Alloc_iEy_ZI, Alloc_iEy_ZE, Alloc_iEz_XI, Alloc_iEz_XE, Alloc_iEz_YI, Alloc_iEz_YE, Alloc_iEz_ZI, &
-            & Alloc_iEz_ZE, Alloc_iHx_XI, Alloc_iHx_XE, Alloc_iHx_YI, Alloc_iHx_YE, Alloc_iHx_ZI, Alloc_iHx_ZE, Alloc_iHy_XI, &
-            & Alloc_iHy_XE, Alloc_iHy_YI, Alloc_iHy_YE, Alloc_iHy_ZI, Alloc_iHy_ZE, Alloc_iHz_XI, Alloc_iHz_XE, Alloc_iHz_YI, &
-            & Alloc_iHz_YE, Alloc_iHz_ZI, Alloc_iHz_ZE, sgg%Med, sgg%NumMedia, conformal_volumes(j)%bbox, 0)
-
+         call processConformalVolume(conformal_volumes(j), volume_side_maps(j))
       end do
 
       if (ubound(conformal_volumes, 1) > 0) then
@@ -2633,9 +2638,9 @@ contains
       bboxwirYE=dummy_bboxwirYE
       bboxwirZE=dummy_bboxwirZE
 #endif
-      write(buff, '(a, 6I12)')    'pre1_INFO:  Bounding Box for WIREs min_x,min_y,min_z, MAX_x,MAX_y,MAX_z',bboxwirXI,bboxwirYI,bboxwirZI,bboxwirXE,bboxwirYE,bboxwirZE
+      write(buff, '(a, 6I12)')    'Bounding Box for WIREs min_x,min_y,min_z, MAX_x,MAX_y,MAX_z',bboxwirXI,bboxwirYI,bboxwirZI,bboxwirXE,bboxwirYE,bboxwirZE
       if (((bboxwirXI<2**20).or.(bboxwirYI<2**20).or.(bboxwirZI<2**20).or.(bboxwirXE>-(2**20)).or.(bboxwirYE>-(2**20)).or.(bboxwirZE>-(2**20))).or.(VERBOSE)) then
-         call WarnErrReport (buff)
+         call log_msg(LOG_INFO, 'PREPROCESS', buff)
       end if
       !END WIRES
 
@@ -2672,6 +2677,11 @@ contains
                if ((i1 >= BoundingBox%XI) .AND. (i1 < BoundingBox%XE) .AND. &
                &    (j1 >= BoundingBox%YI) .AND. (j1 < BoundingBox%YE) .AND. &
                &    (k1 >= BoundingBox%ZI) .AND. (k1 < BoundingBox%ZE)) then
+                  if (isSurfaceThinSlot(this%tSlots%Tg(j)%TgC(i))) then
+                     ! The surface expansion validates the normal sign;
+                     ! preprocessing only needs the unsigned plane axis.
+                     orientationIndex = abs(this%tSlots%Tg(j)%TgC(i)%Or)
+                  else
                   !find the orientation of the conductive plane containing the Slot
                   oriX = (direccion == IEY) .AND. isThinSlotHostMedium(media%sggMiHx(i1, j1, k1))
                   oriX4 = (direccion == IEZ) .AND. isThinSlotHostMedium(media%sggMiHx(i1, j1, k1))
@@ -2735,12 +2745,24 @@ contains
                      i1 = i1-1
                   else
                      write(buff,*) 'Thin Slot must be defined over a conductive or surface-impedance material',i1, j1, k1, direccion
-                     call stoponerror (layoutnumber,num_procs,buff)
+                     call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                      !careful, with nfde you cannot make staircase Slots because the orientation of the planes cannot be determined
                      !in the common sections. Therefore I could not test the anisotropic electric shared ones, only the magnetic ones
                   end if
+                  end if
 
                   thinSlotData(j)%normal(i) = orientationIndex
+                  if (isSurfaceThinSlot(this%tSlots%Tg(j)%TgC(i))) then
+                     select case (Abs(orientationIndex))
+                      case (IEX)
+                        medium1 = media%sggMiHx(i1,j1,k1)
+                      case (IEY)
+                        medium1 = media%sggMiHy(i1,j1,k1)
+                      case (IEZ)
+                        medium1 = media%sggMiHz(i1,j1,k1)
+                     end select
+                     medium2 = medium1
+                  else
                   medium2=-1
                   medium1=-1
                   select case (Abs(orientationIndex))
@@ -2766,6 +2788,7 @@ contains
                         medium2=medium1
                      end if
                   end select
+                  end if
 
                   if ( (isThinSlotHostMedium(medium1).or.(sgg%Med(medium1)%Is%DIELECTRIC).or.(medium1 ==1 )).and. &
                      (isThinSlotHostMedium(medium2).or.(sgg%Med(medium2)%Is%DIELECTRIC).or.(medium2 ==1 )) ) then
@@ -2775,7 +2798,7 @@ contains
                      mur1 = 0.5_RKIND  * (sgg%Med(medium1)%Mur+sgg%Med(medium2)%Mur)
                   else
                      write(buff,*) 'Media around the Slot are not plain media: ', medium1, medium2
-                     call STOPONERROR(layoutnumber,num_procs,buff)
+                     call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                   end if
                   width = this%tSlots%Tg(j)%width
                   if (sgg%NumPlaneWaves == 1) then
@@ -2993,8 +3016,8 @@ contains
                         if (this%nodsrc%NodalSource(i)%isElec) then
                            isValid = isValid .AND. ( .NOT. sgg%Med(medium)%Is%PEC)
                         end if
-                        write (buff,*) 'WARNING: Ex Nodal source on PEC media will be ignored (', i1, j1, k1,')'
-                        if (.NOT. isValid) call  WarnErrReport (buff)
+                        write (buff,*) 'Ex Nodal source on PEC media will be ignored (', i1, j1, k1,')'
+                        if (.NOT. isValid) call  log_msg(LOG_WARN, 'PREPROCESS', buff)
                         !
                         ! COMMENTED OUT 250816 BECAUSE IT GIVES AN ERROR JUST WHEN THE SOURCE FALLS ON AN MPI CUT. THE CASE OF punto_s%ZE = Min (this%nodsrc%NodalSource(i)%c1P(ii)%ZE, Max(BoundingBox%ZI, BoundingBox%ZE  )) WOULD HAVE TO BE HANDLED BUT I DID NOT WANT TO DO IT
                         !!!MEDIO = sggmiHx (i1, j1, k1)
@@ -3025,8 +3048,8 @@ contains
                         if (this%nodsrc%NodalSource(i)%isElec) then
                            isValid = isValid .AND. ( .NOT. sgg%Med(medium)%Is%PEC)
                         end if
-                        write (buff,*) 'WARNING: Ey Nodal source on PMC media will be ignored (', i1, j1, k1,')'
-                        if (.NOT. isValid) call  WarnErrReport (buff)
+                        write (buff,*) 'Ey Nodal source on PMC media will be ignored (', i1, j1, k1,')'
+                        if (.NOT. isValid) call  log_msg(LOG_WARN, 'PREPROCESS', buff)
                         !
                         !
                         !!!MEDIO = sggmiHy (i1, j1, k1)
@@ -3057,8 +3080,8 @@ contains
                         if (this%nodsrc%NodalSource(i)%isElec) then
                            isValid = isValid .AND. ( .NOT. sgg%Med(medium)%Is%PEC)
                         end if
-                        write (buff,*) 'WARNING: Ez Nodal source on PMC media will be ignored (', i1, j1, k1,')'
-                        if (.NOT. isValid) call  WarnErrReport (buff)
+                        write (buff,*) 'Ez Nodal source on PMC media will be ignored (', i1, j1, k1,')'
+                        if (.NOT. isValid) call  log_msg(LOG_WARN, 'PREPROCESS', buff)
                         !
                         !
                         !!!MEDIO = sggmiHz (i1, j1, k1)
@@ -3167,8 +3190,8 @@ contains
                         if (this%nodsrc%NodalSource(i)%isElec) then
                            isValid = isValid .AND. ( .NOT. sgg%Med(medium)%Is%PEC)
                         end if
-                        write (buff,*) 'WARNING: Ex Nodal source on PEC media will be ignored (', i1, j1, k1,')'
-                        if (.NOT. isValid) call  WarnErrReport (buff)
+                        write (buff,*) 'Ex Nodal source on PEC media will be ignored (', i1, j1, k1,')'
+                        if (.NOT. isValid) call  log_msg(LOG_WARN, 'PREPROCESS', buff)
                         !
                         !
                         !
@@ -3200,8 +3223,8 @@ contains
                         if (this%nodsrc%NodalSource(i)%isElec) then
                            isValid = isValid .AND. ( .NOT. sgg%Med(medium)%Is%PEC)
                         end if
-                        write (buff,*) 'WARNING: Ey Nodal source on PMC media will be ignored (', i1, j1, k1,')'
-                        if (.NOT. isValid) call  WarnErrReport (buff)
+                        write (buff,*) 'Ey Nodal source on PMC media will be ignored (', i1, j1, k1,')'
+                        if (.NOT. isValid) call  log_msg(LOG_WARN, 'PREPROCESS', buff)
                         !
                         !
                         !!!MEDIO = sggmiHy (i1, j1, k1)
@@ -3232,8 +3255,8 @@ contains
                         if (this%nodsrc%NodalSource(i)%isElec) then
                            isValid = isValid .AND. ( .NOT. sgg%Med(medium)%Is%PEC)
                         end if
-                        write (buff,*) 'WARNING: Ez Nodal source on PMC media will be ignored (', i1, j1, k1,')'
-                        if (.NOT. isValid) call  WarnErrReport (buff)
+                        write (buff,*) 'Ez Nodal source on PMC media will be ignored (', i1, j1, k1,')'
+                        if (.NOT. isValid) call  log_msg(LOG_WARN, 'PREPROCESS', buff)
                         !
                         !
                         !!!MEDIO = sggmiHz (i1, j1, k1)
@@ -3403,7 +3426,7 @@ contains
                !if it has not been caught
                if (.not.trappedNode) then
                   write(buff,'(a,i9)') 'Current probe not found in WIRE segment ',this%Sonda%collection(i)%cordinates(j)%XI
-                  call StopOnError(layoutnumber,num_procs,buff)
+                  call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                end if
             else if (abs(tempType) == NP_COR_LINE) then
                sgg%observation(ii)%nP = sgg%observation(ii)%nP + 1
@@ -3420,7 +3443,7 @@ contains
          tama2 = (this%oldSONDA%probes(i)%n_FarField)
          if (tama2 > 1) then
             buff='Only one Far Field probe allowed'
-            call STOPONERROR(layoutnumber,num_procs,buff)
+            call log_msg(LOG_FATAL, 'PREPROCESS', buff)
          end if
          if (tama2 > 0) sgg%observation(ii)%nP = 1 !one point for the whole farfield (it is symbolic)
          !electric FIELDS
@@ -3432,7 +3455,7 @@ contains
             tama6 = (this%oldSONDA%probes(i)%Electric(j)%probe%n_cord)
             buff='TAMANIOS DE PROBES EH RAROS'
             if ((tama3 /= tama4) .OR. (tama3 /= tama5) .OR. (tama3 /= tama6)) &
-            &                call STOPONERROR(layoutnumber,num_procs,buff)
+            &                call log_msg(LOG_FATAL, 'PREPROCESS', buff)
             do k = 1, tama3
                gridPoint%XI = this%oldSONDA%probes(i)%Electric(j)%probe%i(k)
                gridPoint%YI = this%oldSONDA%probes(i)%Electric(j)%probe%j(k)
@@ -3450,9 +3473,9 @@ contains
             tama4 = (this%oldSONDA%probes(i)%Magnetic(j)%probe%n_cord)
             tama5 = (this%oldSONDA%probes(i)%Magnetic(j)%probe%n_cord)
             tama6 = (this%oldSONDA%probes(i)%Magnetic(j)%probe%n_cord)
-            buff='pre1_ERROR: TAMANIOS DE PROBES EH RAROS'
+            buff='TAMANIOS DE PROBES EH RAROS'
             if ((tama3 /= tama4) .OR. (tama3 /= tama5) .OR. (tama3 /= tama6)) &
-            &           call STOPONERROR(layoutnumber,num_procs,buff)
+            &           call log_msg(LOG_FATAL, 'PREPROCESS', buff)
             do k = 1, tama3
                gridPoint%XI = this%oldSONDA%probes(i)%Magnetic(j)%probe%i(k)
                gridPoint%YI = this%oldSONDA%probes(i)%Magnetic(j)%probe%j(k)
@@ -3557,13 +3580,13 @@ contains
       if (sondas > MAXPROBES) then
          write(buff,*) 'Too many probes= ', sondas, 'Either  or reduce the number of probes below ', &
          & MAXPROBES
-         call STOPONERROR(layoutnumber,num_procs,buff)
+         call log_msg(LOG_FATAL, 'PREPROCESS', buff)
       end if
       if (sondas > 1024) then
          write(buff,*) 'Number of probes ', &
          &   ' is over 1024. UNIX limit is typically 1024'// &
             ' Check! It will crash if ulimit -n is not set > ', sondas
-         call WarnErrReport(buff)
+         call log_msg(LOG_WARN, 'PREPROCESS', buff)
       end if
 
       !later I check the probe memory in case they run out in observation.f90
@@ -3664,8 +3687,8 @@ contains
             if ((sgg%observation(ii)%InitialFreq < 0.).or. &
                 (sgg%observation(ii)%FinalFreq <= 1e-9).or. &
                 (sgg%observation(ii)%FreqStep < 0.0_RKIND)) then
-                  write(buff,*) 'ERROR: Some incorrect frequency domain parameters (initial,final,step) ',sgg%observation(ii)%InitialFreq,sgg%observation(ii)%FinalFreq,sgg%observation(ii)%FreqStep
-                  if (sgg%observation(ii)%FreqDomain) call STOPONERROR(layoutnumber,num_procs,buff)
+                  write(buff,*) 'Some incorrect frequency domain parameters (initial,final,step) ',sgg%observation(ii)%InitialFreq,sgg%observation(ii)%FinalFreq,sgg%observation(ii)%FreqStep
+                  if (sgg%observation(ii)%FreqDomain) call log_msg(LOG_FATAL, 'PREPROCESS', buff)
             end if
             !!!
             do j = 1, tama2
@@ -3849,12 +3872,12 @@ contains
             !farfields (it is not time domain but a special form of it)
             tama2 = (this%oldSONDA%probes(i)%n_FarField)
             write(buff,*) 'More than 1 Far Field box unsupported'
-            if (tama2 > 1) call STOPONERROR(layoutnumber,num_procs,buff)
+            if (tama2 > 1) call log_msg(LOG_FATAL, 'PREPROCESS', buff)
             !
             do j = 1, tama2
                tama3 = (this%oldSONDA%probes(i)%FarField(j)%probe%n_cord)
                buff='FAR FIELD PROBE REQUIRES TWO COORDINATES FOR THE BOX'
-               if (tama3 /= 2)  call STOPONERROR(layoutnumber,num_procs,buff)
+               if (tama3 /= 2)  call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                !
                sgg%observation(ii)%nP = sgg%observation(ii)%nP + 1
                gridPoint%XI = this%oldSONDA%probes(i)%FarField(j)%probe%i(1)
@@ -3892,8 +3915,8 @@ contains
                if ((sgg%observation(ii)%InitialFreq < 0.).or. &
                   (sgg%observation(ii)%FinalFreq <= 1e-9).or. &
                   (sgg%observation(ii)%FreqStep < 0.0_RKIND)) then
-                  write(buff,*) 'ERROR: Some incorrect frequency domain parameters (initial,final,step) ',sgg%observation(ii)%InitialFreq,sgg%observation(ii)%FinalFreq,sgg%observation(ii)%FreqStep
-                  if (sgg%observation(ii)%FreqDomain) call STOPONERROR(layoutnumber,num_procs,buff)
+                  write(buff,*) 'Some incorrect frequency domain parameters (initial,final,step) ',sgg%observation(ii)%InitialFreq,sgg%observation(ii)%FinalFreq,sgg%observation(ii)%FreqStep
+                  if (sgg%observation(ii)%FreqDomain) call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                end if
                !
 
@@ -3907,7 +3930,7 @@ contains
                tama6 = (this%oldSONDA%probes(i)%Electric(j)%probe%n_cord)
                buff='TAMANIOS DE PROBES EH RAROS'
                if ((tama3 /= tama4) .OR. (tama3 /= tama5) .OR. (tama3 /= tama6))  &
-               &                call STOPONERROR(layoutnumber,num_procs,buff)
+               &                call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                write(probenumber, '(i7)') ii
                do k = 1, tama3
                   gridPoint%XI = this%oldSONDA%probes(i)%Electric(j)%probe%i(k)
@@ -3952,7 +3975,7 @@ contains
                tama6 = (this%oldSONDA%probes(i)%Magnetic(j)%probe%n_cord)
                buff='TAMANIOS DE PROBES EH RAROS'
                if ((tama3 /= tama4) .OR. (tama3 /= tama5) .OR. (tama3 /= tama6))  &
-               &                call STOPONERROR(layoutnumber,num_procs,buff)
+               &                call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                do k = 1, tama3
                   gridPoint%XI = this%oldSONDA%probes(i)%Magnetic(j)%probe%i(k)
                   gridPoint%YI = this%oldSONDA%probes(i)%Magnetic(j)%probe%j(k)
@@ -4067,8 +4090,8 @@ contains
                if ((sgg%observation(ii)%InitialFreq < 0.).or. &
                   (sgg%observation(ii)%FinalFreq <= 1e-9).or. &
                   (sgg%observation(ii)%FreqStep < 0.0_RKIND) ) then
-                  write(buff,*) 'ERROR: Some incorrect frequency domain parameters (initial,final,step) ',sgg%observation(ii)%InitialFreq,sgg%observation(ii)%FinalFreq,sgg%observation(ii)%FreqStep
-                  if (sgg%observation(ii)%FreqDomain) call STOPONERROR(layoutnumber,num_procs,buff)
+                  write(buff,*) 'Some incorrect frequency domain parameters (initial,final,step) ',sgg%observation(ii)%InitialFreq,sgg%observation(ii)%FinalFreq,sgg%observation(ii)%FreqStep
+                  if (sgg%observation(ii)%FreqDomain) call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                end if
                !END COMPATIBILITY 15/07/15
                select case (this%BloquePRB%BP(i)%NML)
@@ -4154,7 +4177,7 @@ contains
                tama2 = 1
                if (tama2 >1) then
                   write(buff,*) 'Only 1 Volumic probe allown per section'
-                  call STOPONERROR(layoutnumber,num_procs,buff)
+                  call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                end if
                do j = 1, tama2
                   !I clip these probes to allow out-of-the box snapshot probes !beware, if this is changed here also change it above
@@ -4274,7 +4297,7 @@ contains
                tama2 = (this%VolPrb%collection(i)%len_cor)
                if (tama2 >1) then
                   write(buff,*) 'Only 1 Volumic probe allown per section'
-                  call STOPONERROR(layoutnumber,num_procs,buff)
+                  call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                end if
                do j = 1, tama2
                   !I clip these probes to allow out-of-the box snapshot probes
@@ -4528,7 +4551,7 @@ contains
                call print11 (layoutnumber, buff)
 !end for debugging
                write(buff,*) 'Buggy error in Volumic probes. np/=1. , np=',sgg%observation(ii)%nP
-               call STOPONERROR(layoutnumber,num_procs,buff)
+               call log_msg(LOG_FATAL, 'PREPROCESS', buff)
             end if
          end do
 !!!find 210618
@@ -4562,10 +4585,10 @@ contains
                   sgg%EShared%elem(j1)%times = sgg%EShared%elem(j1)%times + 1
                   !!!!!!!!   write (17,*) i1,j1,sgg%EShared%elem(j1)%times,sgg%Med(sgg%EShared%elem(j1)%SharedMed)%Priority
                   if (sgg%EShared%elem(j1)%times > 4) then
-                     write(buff,'(a,4i5)') 'WARNING: More than 4 media try to occupy ', sgg%EShared%elem(j1)%field,sgg%EShared%elem(j1)%i,   &
+                     write(buff,'(a,4i5)') 'More than 4 media try to occupy ', sgg%EShared%elem(j1)%field,sgg%EShared%elem(j1)%i,   &
                         sgg%EShared%elem(j1)%j, sgg%EShared%elem(j1)%k
                      if ( ((.not.sgg%Med(sgg%EShared%elem(i1)%SharedMed)%is%thinwire).and.(.not.sgg%Med(sgg%EShared%elem(j1)%SharedMed)%is%thinwire)).and. &
-                        ((.not.sgg%Med(sgg%EShared%elem(i1)%SharedMed)%is%SlantedWire).and.(.not.sgg%Med(sgg%EShared%elem(j1)%SharedMed)%is%SlantedWire)).or.verbose) call  WarnErrReport (buff)
+                        ((.not.sgg%Med(sgg%EShared%elem(i1)%SharedMed)%is%SlantedWire).and.(.not.sgg%Med(sgg%EShared%elem(j1)%SharedMed)%is%SlantedWire)).or.verbose) call  log_msg(LOG_INFO, 'PREPROCESS', buff)
                   end if
                end if
             end do
@@ -4580,10 +4603,10 @@ contains
                   sgg%HShared%elem(i1)%times = sgg%HShared%elem(i1)%times + 1
                   sgg%HShared%elem(j1)%times = sgg%HShared%elem(j1)%times + 1
                   if (sgg%HShared%elem(j1)%times > 4) then
-                     write(buff,'(a,4i5)') 'WARNING: More than 4 media try to occupy ', sgg%hShared%elem(j1)%field,sgg%HShared%elem(j1)%i,  &
+                     write(buff,'(a,4i5)') 'More than 4 media try to occupy ', sgg%hShared%elem(j1)%field,sgg%HShared%elem(j1)%i,  &
                         sgg%HShared%elem(j1)%j, sgg%HShared%elem(j1)%k
                      if ( ((.not.sgg%Med(sgg%EShared%elem(i1)%SharedMed)%is%thinwire).and.(.not.sgg%Med(sgg%EShared%elem(j1)%SharedMed)%is%thinwire)).and. &
-                        ((.not.sgg%Med(sgg%EShared%elem(i1)%SharedMed)%is%SlantedWire).and.(.not.sgg%Med(sgg%EShared%elem(j1)%SharedMed)%is%SlantedWire)).or.verbose) call  WarnErrReport (buff)
+                        ((.not.sgg%Med(sgg%EShared%elem(i1)%SharedMed)%is%SlantedWire).and.(.not.sgg%Med(sgg%EShared%elem(j1)%SharedMed)%is%SlantedWire)).or.verbose) call  log_msg(LOG_INFO, 'PREPROCESS', buff)
                   end if
                end if
             end do
@@ -4598,7 +4621,7 @@ contains
       if (extraMedium%exists) then
          CONTAMEDIA = CONTAMEDIA+1
          if  (extraMedium%elementIndex /= contamedia) then !should be already done earlier
-            call STOPONERROR(layoutnumber,num_procs,'Bug in media count. ')
+            call log_msg(LOG_FATAL, 'PREPROCESS', 'Bug in media count. ')
          end if
          extraMedium%elementIndex=CONTAMEDIA
       end if
@@ -4651,10 +4674,10 @@ contains
          close (14)
          if (sgg%NumMedia > 32767) then
             buff='Number of media>32767. Recompile with #define CompileWithInt4'
-            call STOPONERROR(layoutnumber,num_procs,buff)
+            call log_msg(LOG_FATAL, 'PREPROCESS', buff)
          else
             buff='Number of media>127. Recompile with #define CompileWithInt2'
-            call STOPONERROR(layoutnumber,num_procs,buff)
+            call log_msg(LOG_FATAL, 'PREPROCESS', buff)
          end if
       end if
 #endif
@@ -4662,14 +4685,14 @@ contains
       if (sgg%NumMedia > 32767) then
          close (14)
          buff='Number of media>32767. Recompile with #define CompileWithInt4'
-         call STOPONERROR(layoutnumber,num_procs,buff)
+         call log_msg(LOG_FATAL, 'PREPROCESS', buff)
       end if
 #endif
 #ifdef CompileWithInt4
       if (sgg%NumMedia > 2.0e9) then
          close (14)
          buff='Number of media>2^31-1. Cannot continue. '
-         call STOPONERROR(layoutnumber,num_procs,buff)
+         call log_msg(LOG_FATAL, 'PREPROCESS', buff)
       end if
 #endif
       !read the source files
@@ -4684,7 +4707,7 @@ contains
             inquire(file=trim(adjustl(sgg%observation(ii)%FileNormalize)), EXIST=errnofile)
             if (.NOT. errnofile) then
                buff=trim(adjustl(sgg%observation(ii)%FileNormalize))//' DOES NOT EXIST'
-               call STOPONERROR(layoutnumber,num_procs,buff)
+               call log_msg(LOG_FATAL, 'PREPROCESS', buff)
             end if
          end if
          !
@@ -4777,12 +4800,15 @@ contains
          integer(kind=INTEGERSIZEOFMEDIAMATRICES) :: ownMedium, minusMedium, plusMedium
 
          do a = 1, this%tSlots%Tg(slot)%n_tgc
+            ! Surface-defined slots are validated by the embedded mesher, which
+            ! already enforces the sheet-perimeter rule before export.
+            if (isSurfaceThinSlot(this%tSlots%Tg(slot)%TgC(a))) cycle
             if (.not. getThinSlotParallelLines(this%tSlots%Tg(slot)%TgC(a), &
                                                thinSlotData(slot)%normal(a), &
                                                ownMedium, minusMedium, plusMedium)) cycle
             if (.not. isThinSlotHostMedium(ownMedium)) cycle
             if (isThinSlotHostMedium(minusMedium) .neqv. isThinSlotHostMedium(plusMedium)) then
-               call StopOnError(layoutnumber, num_procs, 'Thin Slot cannot run along the perimeter of its conductive sheet')
+               call log_msg(LOG_FATAL, 'PREPROCESS', 'Thin Slot cannot run along the perimeter of its conductive sheet')
             end if
          end do
       end subroutine
@@ -4865,11 +4891,11 @@ contains
 
       ! Two perpendicular linels of the same slot that meet at a vertex with no
       ! other incident linel form a simple turn. The completion is driven by the
-      ! shared vertex and the H-face adjacency, not by the signed traversal kept
-      ! by the parser, so every corner orientation gets the same treatment: the
-      ! edges of the corner H face shared with a neighbouring slot face are the
-      ! internal thin-slot E edges, and the remaining external edges are cleared
-      ! to PEC.
+      ! shared vertex and the H-face adjacency, not by the signed orientation
+      ! kept by the parser, so every corner orientation gets the same treatment:
+      ! the edges of the corner H face shared with a neighbouring slot face are
+      ! the internal thin-slot E edges, and the remaining external edges are
+      ! cleared to PEC.
       subroutine completeThinSlotTurns(slot)
          integer(kind=4), intent(in) :: slot
          integer(kind=4) :: firstIndex, secondIndex, vx, vy, vz
@@ -4892,7 +4918,7 @@ contains
       end subroutine
 
       ! Returns the end point shared by two slot linels, comparing their end
-      ! points as a set so the signed traversal does not matter.
+      ! points as a set so the stored signed orientation does not matter.
       logical function componentsShareVertex(first, second, vx, vy, vz)
          type(ThinSlotComp_t), intent(in) :: first, second
          integer(kind=4), intent(out) :: vx, vy, vz
@@ -5360,6 +5386,60 @@ contains
             kk >= Alloc_iHz_ZI .and. kk <= Alloc_iHz_ZE
       end function
 
+      ! Conformal features carry global cell coordinates. Under MPI only the cells inside this
+      ! rank's allocation may be written to the media matrices or kept for the time loop.
+      logical function inMediaArray(array, cell)
+         integer(kind=INTEGERSIZEOFMEDIAMATRICES), dimension(:,:,:), allocatable, intent(in) :: array
+         integer(kind=4), dimension(3), intent(in) :: cell
+         inMediaArray = all(cell >= lbound(array)) .and. all(cell <= ubound(array))
+      end function
+
+      logical function edgeInMediaArray(media, direction, cell)
+         type(media_matrices_t), intent(in) :: media
+         integer(kind=4), intent(in) :: direction
+         integer(kind=4), dimension(3), intent(in) :: cell
+         select case (direction)
+         case (E_X); edgeInMediaArray = inMediaArray(media%sggMiEx, cell)
+         case (E_Y); edgeInMediaArray = inMediaArray(media%sggMiEy, cell)
+         case (E_Z); edgeInMediaArray = inMediaArray(media%sggMiEz, cell)
+         case default; edgeInMediaArray = .false.
+         end select
+      end function
+
+      logical function faceInMediaArray(media, direction, cell)
+         type(media_matrices_t), intent(in) :: media
+         integer(kind=4), intent(in) :: direction
+         integer(kind=4), dimension(3), intent(in) :: cell
+         select case (direction)
+         case (F_X); faceInMediaArray = inMediaArray(media%sggMiHx, cell)
+         case (F_Y); faceInMediaArray = inMediaArray(media%sggMiHy, cell)
+         case (F_Z); faceInMediaArray = inMediaArray(media%sggMiHz, cell)
+         case default; faceInMediaArray = .false.
+         end select
+      end function
+
+      logical function edgeInLocalAlloc(direction, cell)
+         integer(kind=4), intent(in) :: direction
+         integer(kind=4), dimension(3), intent(in) :: cell
+         select case (direction)
+         case (E_X); edgeInLocalAlloc = inExBounds(cell(1), cell(2), cell(3))
+         case (E_Y); edgeInLocalAlloc = inEyBounds(cell(1), cell(2), cell(3))
+         case (E_Z); edgeInLocalAlloc = inEzBounds(cell(1), cell(2), cell(3))
+         case default; edgeInLocalAlloc = .false.
+         end select
+      end function
+
+      logical function faceInLocalAlloc(direction, cell)
+         integer(kind=4), intent(in) :: direction
+         integer(kind=4), dimension(3), intent(in) :: cell
+         select case (direction)
+         case (F_X); faceInLocalAlloc = inHxBounds(cell(1), cell(2), cell(3))
+         case (F_Y); faceInLocalAlloc = inHyBounds(cell(1), cell(2), cell(3))
+         case (F_Z); faceInLocalAlloc = inHzBounds(cell(1), cell(2), cell(3))
+         case default; faceInLocalAlloc = .false.
+         end select
+      end function
+
       function computeConformalTimeFactor(volumes, surfaces, sgbc_surfaces) result(res)
          type(ConformalMedia_t), dimension(:), allocatable, intent(in) :: volumes, surfaces, sgbc_surfaces
          real(kind=rkind) :: res
@@ -5385,10 +5465,9 @@ contains
                   ((1.0_RKIND / minval(sgg%DZ))**2.0_RKIND))))
          res = sgg_dt
          if (sgg_dt > yee_dt*time_scale_factor) then
-            write(*,*) '-- Conformal geometry requires a time step change'
-            write(*,*) 'Previous time step: ', sgg_dt
             res = yee_dt*time_scale_factor
-            write(*,*) 'New time step: ', res
+            write(buff,*) 'Conformal geometry requires a time step change: ', sgg_dt, ' -> ', res
+            call log_msg(LOG_WARN, 'PREPROCESS', buff)
          end if
       end function changeTimeStepIfConformalNeeded
 
@@ -5461,6 +5540,173 @@ contains
          end do
       end subroutine getDifferentFaceRatios
 
+      subroutine processConformalVolume(volume, side_map)
+         ! Stamps and fills one conformal PEC volume on temporary arrays spanning the whole
+         ! element, so that the ray-tracing fill sees the same media as a serial run even when
+         ! the volume crosses an MPI cut. Only the cells changed by the volume are copied back
+         ! into this rank's media matrices and tag lists.
+         type(ConformalMedia_t), intent(in) :: volume
+         type(side_tris_map_t), intent(in) :: side_map
+         type(XYZlimit_t) :: span
+         type(media_matrices_t) :: vol, seed
+         type(taglist_t) :: vol_tags
+         integer(kind=4) :: owned_zi, owned_ze
+         integer(kind=8) :: span_cells
+
+         span = conformalVolumeSpan(volume)
+         if (span%XI > span%XE .or. span%YI > span%YE .or. span%ZI > span%ZE) return
+
+         span_cells = int(span%XE - span%XI + 1, 8) * int(span%YE - span%YI + 1, 8) * int(span%ZE - span%ZI + 1, 8)
+         call check_memory_budget(span_cells * (12_8 * int(INTEGERSIZEOFMEDIAMATRICES, 8) + 7_8 * int(IKINDMTAG, 8)), &
+                                  'before conformal volume filling')
+
+         ! Each z plane is seeded by exactly one rank: the one whose sweep owns it.
+         owned_zi = -huge(0_4)
+         owned_ze = huge(0_4)
+         if (num_procs > 1) then
+            if (layoutnumber > 0) owned_zi = sgg%Sweep(IHX)%ZI
+            if (layoutnumber < num_procs - 1) owned_ze = sgg%Sweep(IHX)%ZE
+         end if
+
+         call allocateSpanMedia(vol, span)
+         call seedSpanMedia(vol%sggMiEx, media%sggMiEx, owned_zi, owned_ze)
+         call seedSpanMedia(vol%sggMiEy, media%sggMiEy, owned_zi, owned_ze)
+         call seedSpanMedia(vol%sggMiEz, media%sggMiEz, owned_zi, owned_ze)
+         call seedSpanMedia(vol%sggMiHx, media%sggMiHx, owned_zi, owned_ze)
+         call seedSpanMedia(vol%sggMiHy, media%sggMiHy, owned_zi, owned_ze)
+         call seedSpanMedia(vol%sggMiHz, media%sggMiHz, owned_zi, owned_ze)
+#ifdef CompileWithMPI
+         ! Priority checks and the ray-tracing parity depend on media seeded by other ranks.
+         if (num_procs > 1) then
+            call gatherSpanMedia(vol%sggMiEx)
+            call gatherSpanMedia(vol%sggMiEy)
+            call gatherSpanMedia(vol%sggMiEz)
+            call gatherSpanMedia(vol%sggMiHx)
+            call gatherSpanMedia(vol%sggMiHy)
+            call gatherSpanMedia(vol%sggMiHz)
+         end if
+#endif
+         call finishSpanSeed(vol%sggMiEx)
+         call finishSpanSeed(vol%sggMiEy)
+         call finishSpanSeed(vol%sggMiEz)
+         call finishSpanSeed(vol%sggMiHx)
+         call finishSpanSeed(vol%sggMiHy)
+         call finishSpanSeed(vol%sggMiHz)
+         vol%sggMtag = TAG_UNSET
+         call allocateSpanTags(vol_tags, span)
+         seed = vol
+
+         call addConformalMedia(sgg, vol, volume, edge_ratios, face_ratios, contamedia, side_map, isVolume)
+         numertag = searchtag(tagtype, volume%tag)
+         call CreateConformalPECVolume (layoutnumber, vol%sggMtag, vol_tags, numertag, vol%sggMiEx, vol%sggMiEy, vol%sggMiEz, &
+            & vol%sggMiHx, vol%sggMiHy, vol%sggMiHz, &
+            & span%XI, span%XE, span%YI, span%YE, span%ZI, span%ZE, span%XI, span%XE, span%YI, span%YE, span%ZI, span%ZE, &
+            & span%XI, span%XE, span%YI, span%YE, span%ZI, span%ZE, span%XI, span%XE, span%YI, span%YE, span%ZI, span%ZE, &
+            & span%XI, span%XE, span%YI, span%YE, span%ZI, span%ZE, span%XI, span%XE, span%YI, span%YE, span%ZI, span%ZE, &
+            & sgg%Med, sgg%NumMedia, volume%bbox, 0)
+
+         call copyChangedMedia(media%sggMiEx, vol%sggMiEx, seed%sggMiEx)
+         call copyChangedMedia(media%sggMiEy, vol%sggMiEy, seed%sggMiEy)
+         call copyChangedMedia(media%sggMiEz, vol%sggMiEz, seed%sggMiEz)
+         call copyChangedMedia(media%sggMiHx, vol%sggMiHx, seed%sggMiHx)
+         call copyChangedMedia(media%sggMiHy, vol%sggMiHy, seed%sggMiHy)
+         call copyChangedMedia(media%sggMiHz, vol%sggMiHz, seed%sggMiHz)
+         call copyWrittenTags(media%sggMtag, vol%sggMtag)
+         call copyWrittenTags(tag_numbers%edge%x, vol_tags%edge%x)
+         call copyWrittenTags(tag_numbers%edge%y, vol_tags%edge%y)
+         call copyWrittenTags(tag_numbers%edge%z, vol_tags%edge%z)
+         call copyWrittenTags(tag_numbers%face%x, vol_tags%face%x)
+         call copyWrittenTags(tag_numbers%face%y, vol_tags%face%y)
+         call copyWrittenTags(tag_numbers%face%z, vol_tags%face%z)
+      end subroutine processConformalVolume
+
+      subroutine allocateSpanMedia(span_media, span)
+         type(media_matrices_t), intent(inout) :: span_media
+         type(XYZlimit_t), intent(in) :: span
+         allocate(span_media%sggMiEx(span%XI:span%XE, span%YI:span%YE, span%ZI:span%ZE))
+         allocate(span_media%sggMiEy(span%XI:span%XE, span%YI:span%YE, span%ZI:span%ZE))
+         allocate(span_media%sggMiEz(span%XI:span%XE, span%YI:span%YE, span%ZI:span%ZE))
+         allocate(span_media%sggMiHx(span%XI:span%XE, span%YI:span%YE, span%ZI:span%ZE))
+         allocate(span_media%sggMiHy(span%XI:span%XE, span%YI:span%YE, span%ZI:span%ZE))
+         allocate(span_media%sggMiHz(span%XI:span%XE, span%YI:span%YE, span%ZI:span%ZE))
+         allocate(span_media%sggMtag(span%XI:span%XE, span%YI:span%YE, span%ZI:span%ZE))
+      end subroutine allocateSpanMedia
+
+      subroutine allocateSpanTags(span_tags, span)
+         type(taglist_t), intent(inout) :: span_tags
+         type(XYZlimit_t), intent(in) :: span
+         allocate(span_tags%edge%x(span%XI:span%XE, span%YI:span%YE, span%ZI:span%ZE), source=TAG_UNSET)
+         allocate(span_tags%edge%y(span%XI:span%XE, span%YI:span%YE, span%ZI:span%ZE), source=TAG_UNSET)
+         allocate(span_tags%edge%z(span%XI:span%XE, span%YI:span%YE, span%ZI:span%ZE), source=TAG_UNSET)
+         allocate(span_tags%face%x(span%XI:span%XE, span%YI:span%YE, span%ZI:span%ZE), source=TAG_UNSET)
+         allocate(span_tags%face%y(span%XI:span%XE, span%YI:span%YE, span%ZI:span%ZE), source=TAG_UNSET)
+         allocate(span_tags%face%z(span%XI:span%XE, span%YI:span%YE, span%ZI:span%ZE), source=TAG_UNSET)
+      end subroutine allocateSpanTags
+
+      subroutine seedSpanMedia(span_media, local_media, owned_zi, owned_ze)
+         ! Copies the z planes this rank owns; every other cell keeps UNSEEDED_MEDIUM.
+         integer(kind=INTEGERSIZEOFMEDIAMATRICES), dimension(:,:,:), allocatable, intent(inout) :: span_media
+         integer(kind=INTEGERSIZEOFMEDIAMATRICES), dimension(:,:,:), allocatable, intent(in) :: local_media
+         integer(kind=4), intent(in) :: owned_zi, owned_ze
+         integer(kind=4), dimension(3) :: lo, hi
+         span_media = UNSEEDED_MEDIUM
+         lo = max(lbound(span_media), lbound(local_media))
+         hi = min(ubound(span_media), ubound(local_media))
+         lo(3) = max(lo(3), owned_zi)
+         hi(3) = min(hi(3), owned_ze)
+         if (any(lo > hi)) return
+         span_media(lo(1):hi(1), lo(2):hi(2), lo(3):hi(3)) = local_media(lo(1):hi(1), lo(2):hi(2), lo(3):hi(3))
+      end subroutine seedSpanMedia
+
+#ifdef CompileWithMPI
+      subroutine gatherSpanMedia(span_media)
+         ! Every span cell is seeded by at most one rank; the others hold UNSEEDED_MEDIUM (-1),
+         ! which never wins a maximum against a valid medium index.
+         integer(kind=INTEGERSIZEOFMEDIAMATRICES), dimension(:,:,:), allocatable, intent(inout) :: span_media
+         integer(kind=4) :: ierr
+         call MPI_AllReduce(MPI_IN_PLACE, span_media, int(size(span_media), 4), INTEGERSIZE, MPI_MAX, SUBCOMM_MPI, ierr)
+         if (ierr /= MPI_SUCCESS) call log_msg(LOG_FATAL, 'PREPROCESS', 'Unable to gather media for a conformal volume')
+      end subroutine gatherSpanMedia
+#endif
+
+      subroutine finishSpanSeed(span_media)
+         ! Cells outside the global domain are read by the fill stencils as background medium.
+         integer(kind=INTEGERSIZEOFMEDIAMATRICES), dimension(:,:,:), allocatable, intent(inout) :: span_media
+         where (span_media == UNSEEDED_MEDIUM) span_media = 1
+      end subroutine finishSpanSeed
+
+      subroutine copyChangedMedia(local_media, span_media, seed_media)
+         integer(kind=INTEGERSIZEOFMEDIAMATRICES), dimension(:,:,:), allocatable, intent(inout) :: local_media
+         integer(kind=INTEGERSIZEOFMEDIAMATRICES), dimension(:,:,:), allocatable, intent(in) :: span_media, seed_media
+         integer(kind=4), dimension(3) :: lo, hi
+         integer(kind=4) :: i, j, k
+         lo = max(lbound(local_media), lbound(span_media))
+         hi = min(ubound(local_media), ubound(span_media))
+         do k = lo(3), hi(3)
+            do j = lo(2), hi(2)
+               do i = lo(1), hi(1)
+                  if (span_media(i,j,k) /= seed_media(i,j,k)) local_media(i,j,k) = span_media(i,j,k)
+               end do
+            end do
+         end do
+      end subroutine copyChangedMedia
+
+      subroutine copyWrittenTags(local_tags, span_tags)
+         integer(kind=IKINDMTAG), dimension(:,:,:), allocatable, intent(inout) :: local_tags
+         integer(kind=IKINDMTAG), dimension(:,:,:), allocatable, intent(in) :: span_tags
+         integer(kind=4), dimension(3) :: lo, hi
+         integer(kind=4) :: i, j, k
+         lo = max(lbound(local_tags), lbound(span_tags))
+         hi = min(ubound(local_tags), ubound(span_tags))
+         do k = lo(3), hi(3)
+            do j = lo(2), hi(2)
+               do i = lo(1), hi(1)
+                  if (span_tags(i,j,k) /= TAG_UNSET) local_tags(i,j,k) = span_tags(i,j,k)
+               end do
+            end do
+         end do
+      end subroutine copyWrittenTags
+
       subroutine addConformalMedia(sgg, media, conformal_media, edge_ratios, face_ratios, contamedia, side_map, type, &
                                    is_sgbc, profile_index)
          type(SGGFDTDINFO_t), intent(inout) :: sgg
@@ -5532,6 +5778,7 @@ contains
          logical, intent(in) :: is_sgbc
          integer(kind=4), intent(in) :: profile_index
          integer :: j, k, accepted_faces, next_face, existing_face_media
+         integer(kind=4) :: direction
          do j = 1, conformal_media%n_faces_media
             ! A zero-ratio group aliases medium zero in the legacy conformal
             ! mapper.  It is an unsupported one-sided/grid-aligned SGBC case,
@@ -5566,7 +5813,10 @@ contains
             accepted_faces = 0
             do k = 1, conformal_media%face_media(j)%size
                cell(:) = conformal_media%face_media(j)%faces(k)%cell(:)
-               select case(conformal_media%face_media(j)%faces(k)%direction)
+               direction = conformal_media%face_media(j)%faces(k)%direction
+               if (.not. faceInMediaArray(media, direction, cell)) cycle
+               if (.not. faceInLocalAlloc(direction, cell)) cycle
+               select case(direction)
                case(F_X); existing_face_media = media%sggMiHx(cell(1), cell(2), cell(3))
                case(F_Y); existing_face_media = media%sggMiHy(cell(1), cell(2), cell(3))
                case(F_Z); existing_face_media = media%sggMiHz(cell(1), cell(2), cell(3))
@@ -5579,7 +5829,9 @@ contains
             next_face = previous_faces
             do k = 1, conformal_media%face_media(j)%size
                cell(:) = conformal_media%face_media(j)%faces(k)%cell(:)
-               select case(conformal_media%face_media(j)%faces(k)%direction)
+               direction = conformal_media%face_media(j)%faces(k)%direction
+               if (.not. faceInMediaArray(media, direction, cell)) cycle
+               select case(direction)
                case(F_X); existing_face_media = media%sggMiHx(cell(1), cell(2), cell(3))
                case(F_Y); existing_face_media = media%sggMiHy(cell(1), cell(2), cell(3))
                case(F_Z); existing_face_media = media%sggMiHz(cell(1), cell(2), cell(3))
@@ -5604,6 +5856,7 @@ contains
                case(F_Z)
                   media%sggMiHz(cell(1), cell(2), cell(3)) = face_media
                end select
+               if (.not. faceInLocalAlloc(direction, cell)) cycle
                next_face = next_face+1
                combined_faces(next_face) = conformal_media%face_media(j)%faces(k)
                if (is_sgbc) then 
@@ -5642,6 +5895,7 @@ contains
          integer(kind=4), intent(in) :: type
          logical, intent(in) :: is_sgbc
          integer :: j, k, existing_edge_media, accepted_edges, next_edge
+         integer(kind=4) :: direction
          real, dimension(3) :: normal
 
          ! SGBC sheets are penetrable and therefore do not own Yee electric
@@ -5681,14 +5935,9 @@ contains
             accepted_edges = 0
             do k = 1, conformal_media%edge_media(j)%size
                cell(:) = conformal_media%edge_media(j)%edges(k)%cell(:)
-               select case(conformal_media%edge_media(j)%edges(k)%direction)
-               case(E_X); existing_edge_media = media%sggMiEx(cell(1), cell(2), cell(3))
-               case(E_Y); existing_edge_media = media%sggMiEy(cell(1), cell(2), cell(3))
-               case(E_Z); existing_edge_media = media%sggMiEz(cell(1), cell(2), cell(3))
-               end select
-               ! Zero-ratio SGBC edges use medium zero; compare with the SGBC priority, not PEC's.
-               accept_edge(k) = .not. (is_sgbc .and. sgg%Med(existing_edge_media)%Priority > prior_CS)
-               if (accept_edge(k)) accepted_edges = accepted_edges + 1
+               direction = conformal_media%edge_media(j)%edges(k)%direction
+               if (edgeInMediaArray(media, direction, cell) .and. edgeInLocalAlloc(direction, cell) .and. .not. (is_sgbc)) &
+                  accepted_edges = accepted_edges + 1
             end do
             allocate(combined_edges(previous_edges + accepted_edges))
             if (previous_edges > 0) combined_edges(1:previous_edges) = sgg%Med(edge_media)%ConformalEdge
@@ -5696,6 +5945,8 @@ contains
             do k = 1, conformal_media%edge_media(j)%size
                if (.not. accept_edge(k)) cycle
                cell(:) = conformal_media%edge_media(j)%edges(k)%cell(:)
+               direction = conformal_media%edge_media(j)%edges(k)%direction
+               if (.not. edgeInMediaArray(media, direction, cell)) cycle
 
                select case(conformal_media%edge_media(j)%edges(k)%direction)
                case(E_X)
@@ -5705,6 +5956,7 @@ contains
                case(E_Z)
                   media%sggMiEz(cell(1), cell(2), cell(3)) = edge_media
                end select
+               if (.not. edgeInLocalAlloc(direction, cell)) cycle
                next_edge = next_edge + 1
                combined_edges(next_edge) = conformal_media%edge_media(j)%edges(k)
             end do
@@ -5861,11 +6113,11 @@ contains
                      inquire(file=trim(adjustl(sgg%Med(i)%wire(1)%VSource(CONTAVOLT)%sourceFile%NAME)), EXIST=errnofile)
                      if (.NOT. errnofile) then
                         buff=trim(adjustl(sgg%Med(i)%wire(1)%VSource(CONTAVOLT)%sourceFile%name))//' DOES NOT EXIST'
-                        call STOPONERROR(layoutnumber,num_procs,buff)
+                        call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                      end if
                      if (.not. file_has_samples(trim(adjustl(sgg%Med(i)%wire(1)%VSource(CONTAVOLT)%sourceFile%NAME)), 2)) then
                         buff=trim(adjustl(sgg%Med(i)%wire(1)%VSource(CONTAVOLT)%sourceFile%name))//' IS EMPTY OR CONTAINS FEWER THAN TWO SAMPLES'
-                        call STOPONERROR(layoutnumber,num_procs,buff)
+                        call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                      end if
                      open(15, file=trim(adjustl(sgg%Med(i)%wire(1)%VSource(CONTAVOLT)%sourceFile%NAME)),action='read')
                      read (15,*) time1, field1
@@ -5899,7 +6151,7 @@ contains
                                  buff=trim(adjustl(sgg%Med(i)%wire(1)%VSource(CONTAVOLT)%sourceFile%NAME))//' not uniformly sampled. Relaunch with -ignoresamplingerrors to ignore it.'
                                  if (.not.ignoresamplingerrors) then
                                     close(15)
-                                    call STOPONERROR(layoutnumber,num_procs,buff)
+                                    call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                                  end if
                               end if
                            end if
@@ -5917,11 +6169,11 @@ contains
                      inquire(file=trim(adjustl(sgg%Med(i)%wire(1)%ISource(CONTACURR)%sourceFile%NAME)), EXIST=errnofile)
                      if (.NOT. errnofile) then
                         buff=trim(adjustl(sgg%Med(i)%wire(1)%ISource(CONTACURR)%sourceFile%name))//' DOES NOT EXIST'
-                        call STOPONERROR(layoutnumber,num_procs,buff)
+                        call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                      end if
                      if (.not. file_has_samples(trim(adjustl(sgg%Med(i)%wire(1)%ISource(CONTACURR)%sourceFile%NAME)), 2)) then
                         buff=trim(adjustl(sgg%Med(i)%wire(1)%ISource(CONTACURR)%sourceFile%name))//' IS EMPTY OR CONTAINS FEWER THAN TWO SAMPLES'
-                        call STOPONERROR(layoutnumber,num_procs,buff)
+                        call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                      end if
                      open(15, file=trim(adjustl(sgg%Med(i)%wire(1)%ISource(CONTACURR)%sourceFile%NAME)),action='read')
                      read (15,*) time1, field1
@@ -5955,7 +6207,7 @@ contains
                                  buff=trim(adjustl(sgg%Med(i)%wire(1)%ISource(CONTACURR)%sourceFile%NAME))//' not uniformly sampled. Relaunch with -ignoresamplingerrors to ignore it.'
                                  if (.not.ignoresamplingerrors) then
                                     close(15)
-                                    call STOPONERROR(layoutnumber,num_procs,buff)
+                                    call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                                  end if
                               end if
                            end if
@@ -5975,11 +6227,11 @@ contains
                      inquire(file=trim(adjustl(sgg%Med(i)%SlantedWire(1)%nodes(j)%Vsource%sourceFile%NAME)), EXIST=errnofile)
                      if (.NOT. errnofile) then
                         buff=trim(adjustl(sgg%Med(i)%SlantedWire(1)%nodes(j)%Vsource%sourceFile%name))//' DOES NOT EXIST'
-                        call STOPONERROR(layoutnumber,num_procs,buff)
+                        call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                      end if
                      if (.not. file_has_samples(trim(adjustl(sgg%Med(i)%SlantedWire(1)%nodes(j)%Vsource%sourceFile%NAME)), 2)) then
                         buff=trim(adjustl(sgg%Med(i)%SlantedWire(1)%nodes(j)%Vsource%sourceFile%name))//' IS EMPTY OR CONTAINS FEWER THAN TWO SAMPLES'
-                        call STOPONERROR(layoutnumber,num_procs,buff)
+                        call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                      end if
                      open(15, file=trim(adjustl(sgg%Med(i)%SlantedWire(1)%nodes(j)%Vsource%sourceFile%NAME)),action='read')
                      read (15,*) time1, field1
@@ -6013,7 +6265,7 @@ contains
                                  buff=trim(adjustl(sgg%Med(i)%SlantedWire(1)%nodes(j)%Vsource%sourceFile%NAME))//' not uniformly sampled. Relaunch with -ignoresamplingerrors to ignore it.'
                                  if (.not.ignoresamplingerrors) then
                                     close(15)
-                                    call STOPONERROR(layoutnumber,num_procs,buff)
+                                    call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                                  end if
                               end if
                            end if
@@ -6028,11 +6280,11 @@ contains
                      inquire(file=trim(adjustl(sgg%Med(i)%SlantedWire(1)%nodes(j)%Isource%sourceFile%NAME)), EXIST=errnofile)
                      if (.NOT. errnofile) then
                         buff=trim(adjustl(sgg%Med(i)%SlantedWire(1)%nodes(j)%Isource%sourceFile%name))//' DOES NOT EXIST'
-                        call STOPONERROR(layoutnumber,num_procs,buff)
+                        call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                      end if
                      if (.not. file_has_samples(trim(adjustl(sgg%Med(i)%SlantedWire(1)%nodes(j)%Isource%sourceFile%NAME)), 2)) then
                         buff=trim(adjustl(sgg%Med(i)%SlantedWire(1)%nodes(j)%Isource%sourceFile%name))//' IS EMPTY OR CONTAINS FEWER THAN TWO SAMPLES'
-                        call STOPONERROR(layoutnumber,num_procs,buff)
+                        call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                      end if
                      open(15, file=trim(adjustl(sgg%Med(i)%SlantedWire(1)%nodes(j)%Isource%sourceFile%NAME)),action='read')
                      read (15,*) time1, field1
@@ -6066,7 +6318,7 @@ contains
                                  buff=trim(adjustl(sgg%Med(i)%SlantedWire(1)%nodes(j)%Isource%sourceFile%NAME))//' not uniformly sampled. Relaunch with -ignoresamplingerrors to ignore it.'
                                  if (.not.ignoresamplingerrors) then
                                     close(15)
-                                    call STOPONERROR(layoutnumber,num_procs,buff)
+                                    call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                                  end if
                               end if
                            end if
@@ -6088,11 +6340,11 @@ contains
                inquire(file=trim(adjustl(sgg%NodalSource(j)%sourceFile%NAME)), EXIST=errnofile)
                if (.NOT. errnofile) then
                   buff=trim(adjustl(sgg%NodalSource(j)%sourceFile%name))//' DOES NOT EXIST'
-                  call STOPONERROR(layoutnumber,num_procs,buff)
+                  call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                end if
                if (.not. file_has_samples(trim(adjustl(sgg%NodalSource(j)%sourceFile%NAME)), 2)) then
                   buff=trim(adjustl(sgg%NodalSource(j)%sourceFile%name))//' IS EMPTY OR CONTAINS FEWER THAN TWO SAMPLES'
-                  call STOPONERROR(layoutnumber,num_procs,buff)
+                  call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                end if
                open(15, file=trim(adjustl(sgg%NodalSource(j)%sourceFile%NAME)),action='read')
                read (15,*) time1, field1
@@ -6125,7 +6377,7 @@ contains
                            buff=trim(adjustl(sgg%NodalSource(j)%sourceFile%NAME))//' not uniformly sampled. Relaunch with -ignoresamplingerrors to ignore it.'
                            if (.not.ignoresamplingerrors) then
                               close(15)
-                              call STOPONERROR(layoutnumber,num_procs,buff)
+                              call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                            end if
                         end if
                      end if
@@ -6152,11 +6404,11 @@ contains
             inquire(file=trim(adjustl(sgg%PlaneWave(j)%sourceFile%NAME)), EXIST=errnofile)
             if (.NOT. errnofile) then
                buff=trim(adjustl(sgg%PlaneWave(j)%sourceFile%name))//' DOES NOT EXIST'
-               call STOPONERROR(layoutnumber,num_procs,buff)
+               call log_msg(LOG_FATAL, 'PREPROCESS', buff)
             end if
             if (.not. file_has_samples(trim(adjustl(sgg%PlaneWave(j)%sourceFile%NAME)), 2)) then
                buff=trim(adjustl(sgg%PlaneWave(j)%sourceFile%name))//' IS EMPTY OR CONTAINS FEWER THAN TWO SAMPLES'
-               call STOPONERROR(layoutnumber,num_procs,buff)
+               call log_msg(LOG_FATAL, 'PREPROCESS', buff)
             end if
             open(15, file=trim(adjustl(sgg%PlaneWave(j)%sourceFile%NAME)),action='read')
             read (15,*) time1, field1
@@ -6185,7 +6437,7 @@ contains
                         buff=trim(adjustl(sgg%PlaneWave(j)%sourceFile%NAME))//' not uniformly sampled. Relaunch with -ignoresamplingerrors to ignore it.'
                         if (.not.ignoresamplingerrors) then
                            close(15)
-                           call STOPONERROR(layoutnumber,num_procs,buff)
+                           call log_msg(LOG_FATAL, 'PREPROCESS', buff)
                         end if
                      end if
                   end if
@@ -6235,8 +6487,8 @@ contains
          type(FreqDepenMaterial_t), pointer :: fdgeom
 
          if (fdgeom%l+fdgeom%LM /=0) then
-            BUFF='ERROR: SECOND ORDER DISPERSIVE MEDIA UNSUPPORTED. TRANSLATE THEM TO FIRST ORDER ()'
-            call WarnErrReport (buff,.TRUE.)
+            BUFF='SECOND ORDER DISPERSIVE MEDIA UNSUPPORTED. TRANSLATE THEM TO FIRST ORDER ()'
+            call log_msg(LOG_ERROR, 'PREPROCESS', buff)
          end if
          !
         allocate(sgg%Med(contamedia)%EDispersive(1))
@@ -6328,8 +6580,7 @@ contains
             sgg%Med(contamedia)%EDispersive(1)%NumPolRes33 /= 0) then
             sgg%Med(contamedia)%Is%EDispersive = .TRUE.
             sgg%Med(contamedia)%Is%EDispersiveAnis = .TRUE.
-            print *, "Error: anisotropic dispersive unsupported"
-            stop
+            call log_msg(LOG_FATAL, 'PREPROCESS', 'anisotropic dispersive unsupported')
             sgg%Med(contamedia)%Is%DIELECTRIC = .FALSE.
          end if
          if (sgg%Med(contamedia)%MDispersive(1)%NumPolRes11 /= 0) then
@@ -6341,8 +6592,7 @@ contains
             sgg%Med(contamedia)%MDISPERSIVE(1)%NumPolRes33 /= 0) then
             sgg%Med(contamedia)%Is%MDISPERSIVE = .TRUE.
             sgg%Med(contamedia)%Is%MDISPERSIVEAnis = .TRUE.
-            print *, "Error: anisotropic dispersive unsupported"
-            stop
+            call log_msg(LOG_FATAL, 'PREPROCESS', 'anisotropic dispersive unsupported')
             sgg%Med(contamedia)%Is%DIELECTRIC = .FALSE.
          end if
          !!!!
@@ -6442,6 +6692,337 @@ contains
    !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
    !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
+   ! Surface-defined thin slots keep their raw surface intervals in the
+   ! parser description. They are expanded here, after MPI partition rotation,
+   ! and before tag and medium counting.
+   subroutine expandSurfaceThinSlots(thinSlots)
+      type(ThinSlots_t), intent(inout) :: thinSlots
+      integer(kind=4) :: i
+
+      if (.not. associated(thinSlots%tg)) return
+      do i = 1, thinSlots%n_tg
+         if (.not. allocated(thinSlots%Tg(i)%surfaceCoords)) cycle
+         if (thinSlots%Tg(i)%N_tgc > 0) cycle
+         if (associated(thinSlots%Tg(i)%tgc)) deallocate(thinSlots%Tg(i)%tgc)
+         call coordsToThinSlotSurfaceComp(thinSlots%Tg(i)%tgc, thinSlots%Tg(i)%surfaceCoords)
+         thinSlots%Tg(i)%N_tgc = size(thinSlots%Tg(i)%tgc)
+         thinSlots%Tg(i)%N_tgc_max = thinSlots%Tg(i)%N_tgc
+      end do
+   end subroutine expandSurfaceThinSlots
+
+   subroutine coordsToThinSlotSurfaceComp(tc, cs)
+      type(coords_t), dimension(:), intent(in) :: cs
+      type(ThinSlotComp_t), dimension(:), pointer :: tc
+      integer(kind=4), parameter :: FACE_EDGE_START(4) = [1, 1, 2, 3]
+      integer(kind=4), parameter :: FACE_EDGE_END(4) = [2, 3, 4, 4]
+      integer(kind=4) :: segmentIdx, cellI, cellJ, cellK
+      integer(kind=4) :: faceIdx, cornerIdx, edgeIdx
+      integer(kind=4) :: nFaces, faceCount, nComponents, compIdx
+      integer(kind=4) :: surfaceNormal, edgeAxis, dirAxis
+      integer(kind=4) :: neighborIdx, dirIdx, stat, firstFace, vertexUseCount
+      integer(kind=4), dimension(3) :: cornerA, cornerB
+      integer(kind=4), dimension(4) :: faceKey
+      integer(kind=4), dimension(6) :: edgeKey
+      integer(kind=4), dimension(:), allocatable :: faceNormal
+      integer(kind=4), dimension(:,:), allocatable :: faceCell
+      integer(kind=4), dimension(:,:,:), allocatable :: faceCorners
+      integer(kind=4), dimension(:), allocatable :: neighborCount
+      integer(kind=4), dimension(:,:), allocatable :: neighborFace
+      integer(kind=4), dimension(:,:), allocatable :: neighborDirAxis
+      integer(kind=4), dimension(:), allocatable :: faceDirCount
+      integer(kind=4), dimension(:,:), allocatable :: faceDirAxis
+      character(len=BUFSIZE), dimension(:), allocatable :: faceTag
+      type(fhash_tbl_t) :: faceMap, edgeMap, vertexMap
+
+      nFaces = 0
+      do segmentIdx = 1, size(cs)
+         nFaces = nFaces + (cs(segmentIdx)%Xe - cs(segmentIdx)%Xi + 1) * &
+            (cs(segmentIdx)%Ye - cs(segmentIdx)%Yi + 1) * &
+            (cs(segmentIdx)%Ze - cs(segmentIdx)%Zi + 1)
+      end do
+      if (nFaces == 0) then
+         allocate(tc(0))
+         return
+      end if
+
+      allocate(faceCell(nFaces, 3), faceNormal(nFaces), faceTag(nFaces))
+      allocate(faceCorners(nFaces, 4, 3))
+      call faceMap%allocate(max(127, nFaces))
+
+      faceCount = 0
+      do segmentIdx = 1, size(cs)
+         surfaceNormal = cs(segmentIdx)%Or
+         select case (abs(surfaceNormal))
+         case (IEX)
+            if (cs(segmentIdx)%Xi /= cs(segmentIdx)%Xe) then
+               call log_msg(LOG_FATAL, 'PREPROCESS', &
+                  'Surface thin slot interval is not cell-aligned in X.')
+            end if
+         case (IEY)
+            if (cs(segmentIdx)%Yi /= cs(segmentIdx)%Ye) then
+               call log_msg(LOG_FATAL, 'PREPROCESS', &
+                  'Surface thin slot interval is not cell-aligned in Y.')
+            end if
+         case (IEZ)
+            if (cs(segmentIdx)%Zi /= cs(segmentIdx)%Ze) then
+               call log_msg(LOG_FATAL, 'PREPROCESS', &
+                  'Surface thin slot interval is not cell-aligned in Z.')
+            end if
+         case default
+            call log_msg(LOG_FATAL, 'PREPROCESS', &
+               'Surface thin slot has an invalid orientation.')
+         end select
+
+         do cellK = cs(segmentIdx)%Zi, cs(segmentIdx)%Ze
+            do cellJ = cs(segmentIdx)%Yi, cs(segmentIdx)%Ye
+               do cellI = cs(segmentIdx)%Xi, cs(segmentIdx)%Xe
+                  faceCount = faceCount + 1
+                  faceCell(faceCount, :) = [cellI, cellJ, cellK]
+                  faceNormal(faceCount) = surfaceNormal
+                  faceTag(faceCount) = cs(segmentIdx)%tag
+                  select case (abs(surfaceNormal))
+                  case (IEX)
+                     faceCorners(faceCount, 1, :) = [cellI, cellJ, cellK]
+                     faceCorners(faceCount, 2, :) = [cellI, cellJ + 1, cellK]
+                     faceCorners(faceCount, 3, :) = [cellI, cellJ, cellK + 1]
+                     faceCorners(faceCount, 4, :) = [cellI, cellJ + 1, cellK + 1]
+                  case (IEY)
+                     faceCorners(faceCount, 1, :) = [cellI, cellJ, cellK]
+                     faceCorners(faceCount, 2, :) = [cellI + 1, cellJ, cellK]
+                     faceCorners(faceCount, 3, :) = [cellI, cellJ, cellK + 1]
+                     faceCorners(faceCount, 4, :) = [cellI + 1, cellJ, cellK + 1]
+                  case (IEZ)
+                     faceCorners(faceCount, 1, :) = [cellI, cellJ, cellK]
+                     faceCorners(faceCount, 2, :) = [cellI + 1, cellJ, cellK]
+                     faceCorners(faceCount, 3, :) = [cellI, cellJ + 1, cellK]
+                     faceCorners(faceCount, 4, :) = [cellI + 1, cellJ + 1, cellK]
+                  end select
+
+                  faceKey = [cellI, cellJ, cellK, abs(surfaceNormal)]
+                  call faceMap%check_key(fhash_key(faceKey), stat)
+                  if (stat == 0) then
+                     call log_msg(LOG_FATAL, 'PREPROCESS', &
+                        'Surface thin slot contains overlapping faces.')
+                  end if
+                  call faceMap%set(fhash_key(faceKey), 1)
+               end do
+            end do
+         end do
+      end do
+
+      if (faceCount /= nFaces) then
+         call log_msg(LOG_FATAL, 'PREPROCESS', &
+            'Unable to expand the surface thin-slot intervals.')
+      end if
+
+      allocate(neighborCount(nFaces), neighborFace(nFaces, 4))
+      allocate(neighborDirAxis(nFaces, 4))
+      neighborCount = 0
+      neighborFace = 0
+      neighborDirAxis = 0
+      call edgeMap%allocate(max(127, 4 * nFaces))
+
+      do faceIdx = 1, nFaces
+         do edgeIdx = 1, 4
+            cornerA = faceCorners(faceIdx, FACE_EDGE_START(edgeIdx), :)
+            cornerB = faceCorners(faceIdx, FACE_EDGE_END(edgeIdx), :)
+            edgeKey = edgeKeyFromCorners(cornerA, cornerB)
+            call edgeMap%check_key(fhash_key(edgeKey), stat)
+            if (stat /= 0) then
+               call edgeMap%set(fhash_key(edgeKey), faceIdx)
+            else
+               call edgeMap%get(fhash_key(edgeKey), firstFace, stat)
+               if (stat /= 0) then
+                  call log_msg(LOG_FATAL, 'PREPROCESS', &
+                     'Unable to read the surface thin-slot edge map.')
+               end if
+               if (firstFace < 0) then
+                  call log_msg(LOG_FATAL, 'PREPROCESS', &
+                     'Surface thin slot contains a non-manifold edge.')
+               end if
+               if (firstFace == faceIdx) then
+                  call log_msg(LOG_FATAL, 'PREPROCESS', &
+                     'Surface thin slot contains overlapping faces.')
+               end if
+               call checkNormalConsistency(firstFace, faceIdx, faceNormal)
+               edgeAxis = edgeAxisFromCorners(cornerA, cornerB)
+               call addFaceNeighbor(firstFace, faceIdx, &
+                  otherInPlaneAxis(abs(faceNormal(firstFace)), edgeAxis), &
+                  neighborCount, neighborFace, neighborDirAxis)
+               call addFaceNeighbor(faceIdx, firstFace, &
+                  otherInPlaneAxis(abs(faceNormal(faceIdx)), edgeAxis), &
+                  neighborCount, neighborFace, neighborDirAxis)
+               call edgeMap%set(fhash_key(edgeKey), -firstFace)
+            end if
+         end do
+      end do
+
+      call vertexMap%allocate(max(127, 4 * nFaces))
+      do faceIdx = 1, nFaces
+         do cornerIdx = 1, 4
+            cornerA = faceCorners(faceIdx, cornerIdx, :)
+            call vertexMap%check_key(fhash_key(cornerA), stat)
+            if (stat /= 0) then
+               call vertexMap%set(fhash_key(cornerA), 1)
+            else
+               call vertexMap%get(fhash_key(cornerA), vertexUseCount, stat)
+               if (stat /= 0) then
+                  call log_msg(LOG_FATAL, 'PREPROCESS', &
+                     'Unable to read the surface thin-slot vertex map.')
+               end if
+               vertexUseCount = vertexUseCount + 1
+               if (vertexUseCount >= 4) then
+                  call log_msg(LOG_FATAL, 'PREPROCESS', &
+                     'Surface thin slot cannot contain four-quad groups.')
+               end if
+               call vertexMap%set(fhash_key(cornerA), vertexUseCount)
+            end if
+         end do
+      end do
+
+      allocate(faceDirCount(nFaces), faceDirAxis(nFaces, 2))
+      faceDirCount = 0
+      faceDirAxis = 0
+      nComponents = 0
+      do faceIdx = 1, nFaces
+         do neighborIdx = 1, neighborCount(faceIdx)
+            call addFaceDirection(faceIdx, neighborDirAxis(faceIdx, neighborIdx), &
+               faceDirCount, faceDirAxis)
+         end do
+         if (faceDirCount(faceIdx) == 0) then
+            call log_msg(LOG_FATAL, 'PREPROCESS', &
+               'Surface thin slot has an isolated quad; its direction is ambiguous.')
+         end if
+         nComponents = nComponents + faceDirCount(faceIdx)
+      end do
+
+      allocate(tc(nComponents))
+      compIdx = 0
+      do faceIdx = 1, nFaces
+         do dirIdx = 1, faceDirCount(faceIdx)
+            dirAxis = faceDirAxis(faceIdx, dirIdx)
+            compIdx = compIdx + 1
+            tc(compIdx)%i = faceCell(faceIdx, 1)
+            tc(compIdx)%j = faceCell(faceIdx, 2)
+            tc(compIdx)%k = faceCell(faceIdx, 3)
+            tc(compIdx)%dir = dirAxis
+            ! Surface slots have no source traversal. Or carries the signed
+            ! host-face normal supplied by the mesher.
+            tc(compIdx)%Or = faceNormal(faceIdx)
+            tc(compIdx)%tag = faceTag(faceIdx)
+         end do
+      end do
+   end subroutine coordsToThinSlotSurfaceComp
+
+   function edgeKeyFromCorners(firstCorner, secondCorner) result(key)
+      integer(kind=4), dimension(3), intent(in) :: firstCorner, secondCorner
+      integer(kind=4), dimension(6) :: key
+      if (cornerLessOrEqual(firstCorner, secondCorner)) then
+         key = [firstCorner, secondCorner]
+      else
+         key = [secondCorner, firstCorner]
+      end if
+   end function edgeKeyFromCorners
+
+   logical function cornerLessOrEqual(firstCorner, secondCorner) result(res)
+      integer(kind=4), dimension(3), intent(in) :: firstCorner, secondCorner
+      integer(kind=4) :: axis
+      do axis = 1, 3
+         if (firstCorner(axis) < secondCorner(axis)) then
+            res = .true.
+            return
+         else if (firstCorner(axis) > secondCorner(axis)) then
+            res = .false.
+            return
+         end if
+      end do
+      res = .true.
+   end function cornerLessOrEqual
+
+   integer(kind=4) function edgeAxisFromCorners(firstCorner, secondCorner) result(edgeAxis)
+      integer(kind=4), dimension(3), intent(in) :: firstCorner, secondCorner
+      integer(kind=4), dimension(3) :: diff
+      integer(kind=4) :: axis
+      diff = abs(firstCorner - secondCorner)
+      edgeAxis = 0
+      do axis = 1, 3
+         if (diff(axis) == 0) cycle
+         if (edgeAxis /= 0) then
+            call log_msg(LOG_FATAL, 'PREPROCESS', &
+               'Surface thin slot faces share an invalid edge.')
+         end if
+         edgeAxis = axis
+      end do
+      if (edgeAxis == 0) then
+         call log_msg(LOG_FATAL, 'PREPROCESS', &
+            'Surface thin slot faces share an invalid edge.')
+      end if
+   end function edgeAxisFromCorners
+
+   integer(kind=4) function otherInPlaneAxis(normalAxis, edgeAxis) result(dirAxis)
+      integer(kind=4), intent(in) :: normalAxis, edgeAxis
+      integer(kind=4) :: axis
+      dirAxis = 0
+      if (normalAxis < 1 .or. normalAxis > 3 .or. edgeAxis < 1 .or. edgeAxis > 3 .or. &
+          normalAxis == edgeAxis) then
+         call log_msg(LOG_FATAL, 'PREPROCESS', &
+            'Surface thin slot has an invalid local direction.')
+      end if
+      do axis = 1, 3
+         if (axis /= normalAxis .and. axis /= edgeAxis) dirAxis = axis
+      end do
+      if (dirAxis == 0) then
+         call log_msg(LOG_FATAL, 'PREPROCESS', &
+            'Surface thin slot has an invalid local direction.')
+      end if
+   end function otherInPlaneAxis
+
+   subroutine addFaceNeighbor(faceIdx, neighborIdx, dirAxis, neighborCount, &
+                              neighborFace, neighborDirAxis)
+      integer(kind=4), intent(in) :: faceIdx, neighborIdx, dirAxis
+      integer(kind=4), dimension(:), intent(inout) :: neighborCount
+      integer(kind=4), dimension(:,:), intent(inout) :: neighborFace
+      integer(kind=4), dimension(:,:), intent(inout) :: neighborDirAxis
+      integer(kind=4) :: neighborSlot
+      neighborSlot = neighborCount(faceIdx) + 1
+      if (neighborSlot > 2) then
+         call log_msg(LOG_FATAL, 'PREPROCESS', &
+            'Surface thin slot branches or is wider than one quad at a face.')
+      end if
+      neighborCount(faceIdx) = neighborSlot
+      neighborFace(faceIdx, neighborSlot) = neighborIdx
+      neighborDirAxis(faceIdx, neighborSlot) = dirAxis
+   end subroutine addFaceNeighbor
+
+   subroutine addFaceDirection(faceIdx, dirAxis, faceDirCount, faceDirAxis)
+      integer(kind=4), intent(in) :: faceIdx, dirAxis
+      integer(kind=4), dimension(:), intent(inout) :: faceDirCount
+      integer(kind=4), dimension(:,:), intent(inout) :: faceDirAxis
+      if (faceDirCount(faceIdx) == 0) then
+         faceDirCount(faceIdx) = 1
+         faceDirAxis(faceIdx, 1) = dirAxis
+      else if (faceDirCount(faceIdx) == 1) then
+         if (faceDirAxis(faceIdx, 1) /= dirAxis) then
+            faceDirCount(faceIdx) = 2
+            faceDirAxis(faceIdx, 2) = dirAxis
+         end if
+      else if (dirAxis /= faceDirAxis(faceIdx, 1) .and. &
+               dirAxis /= faceDirAxis(faceIdx, 2)) then
+         call log_msg(LOG_FATAL, 'PREPROCESS', &
+            'Surface thin slot branches in more than two directions.')
+      end if
+   end subroutine addFaceDirection
+
+   subroutine checkNormalConsistency(faceA, faceB, faceNormal)
+      integer(kind=4), intent(in) :: faceA, faceB
+      integer(kind=4), dimension(:), intent(in) :: faceNormal
+      if (abs(faceNormal(faceA)) == abs(faceNormal(faceB)) .and. &
+          faceNormal(faceA) /= faceNormal(faceB)) then
+         call log_msg(LOG_FATAL, 'PREPROCESS', &
+            'Surface thin slot has inconsistent normal orientation between adjacent faces.')
+      end if
+   end subroutine checkNormalConsistency
+
    subroutine read_limits_nogeom (layoutnumber,num_procs, sgg, fullsize, SINPML_fullsize, this,MurAfterPML,mur_exist)
       type(limit_t), dimension(1:6) :: fullsize, SINPML_fullsize
       type(SGGFDTDINFO_t), intent(inout) :: sgg
@@ -6468,7 +7049,7 @@ contains
       else
          if (tama /= this%despl%mx2-this%despl%mx1) then
             buff='Tamanio discretizacion distinto de la region'
-            call STOPONERROR(layoutnumber,num_procs,buff)
+            call log_msg(LOG_FATAL, 'PREPROCESS', buff)
          end if
          do i = this%despl%mx1, this%despl%mx2 - 1
             sgg%dx (i) = this%despl%desx(i)
@@ -6484,7 +7065,7 @@ contains
       else
          if (tama /= this%despl%my2-this%despl%my1) then
             buff='Tamanio discretizacion distinto de la region'
-            call STOPONERROR(layoutnumber,num_procs,buff)
+            call log_msg(LOG_FATAL, 'PREPROCESS', buff)
          end if
          do i = this%despl%my1, this%despl%my2 - 1
             sgg%dy (i) = this%despl%desY(i)
@@ -6500,7 +7081,7 @@ contains
       else
          if (tama /= this%despl%mz2-this%despl%mz1) then
             buff='Tamanio discretizacion distinto de la region'
-            call STOPONERROR(layoutnumber,num_procs,buff)
+            call log_msg(LOG_FATAL, 'PREPROCESS', buff)
          end if
          do i = this%despl%mz1, this%despl%mz2 - 1
             sgg%dz (i) = this%despl%desZ(i)
@@ -6519,7 +7100,7 @@ contains
       else
          if (tama /= this%despl%mx2-this%despl%mx1) then
             buff='Tamanio discretizacion distinto de la region'
-            call STOPONERROR(layoutnumber,num_procs,buff)
+            call log_msg(LOG_FATAL, 'PREPROCESS', buff)
          end if
          do i = this%despl%mx1, this%despl%mx2 - 1
             linesX (i+1) = this%despl%desx(i) + linesX (i)
@@ -6536,7 +7117,7 @@ contains
       else
          if (tama /= this%despl%my2-this%despl%my1) then
             buff='Tamanio discretizacion distinto de la region'
-            call STOPONERROR(layoutnumber,num_procs,buff)
+            call log_msg(LOG_FATAL, 'PREPROCESS', buff)
          end if
          do i = this%despl%my1, this%despl%my2 - 1
             linesY (i+1) = this%despl%desY(i) + linesY (i)
@@ -6553,7 +7134,7 @@ contains
       else
          if (tama /= this%despl%mz2-this%despl%mz1) then
             buff='Tamanio discretizacion distinto de la region'
-            call STOPONERROR(layoutnumber,num_procs,buff)
+            call log_msg(LOG_FATAL, 'PREPROCESS', buff)
          end if
          do i = this%despl%mz1, this%despl%mz2 - 1
             linesZ (i+1) = this%despl%desZ(i) + linesZ (i)
@@ -7313,8 +7894,7 @@ contains
             tama3 = (this%DielRegs%vols(i)%n_c2P)
 
             if ((tama2 == 0) .and. (tama3==0)) then
-               print *,'Bug in Dielectric Tags. Missing coordinates'
-               stop
+               call log_msg(LOG_FATAL, 'PREPROCESS', 'Bug in Dielectric Tags. Missing coordinates')
             end if
 
             ! Check c1P coordinates
@@ -7335,8 +7915,7 @@ contains
             tama3 = (this%DielRegs%surfs(i)%n_c2P)
 
             if ((tama2 == 0) .and. (tama3==0)) then
-               print *,'Bug in Dielectric Tags. Missing coordinates'
-               stop
+               call log_msg(LOG_FATAL, 'PREPROCESS', 'Bug in Dielectric Tags. Missing coordinates')
             end if
 
             ! Check c1P coordinates
@@ -7357,8 +7936,7 @@ contains
             tama3 = (this%DielRegs%Lins(i)%n_c2P)
 
             if ((tama2 == 0) .and. (tama3==0)) then
-               print *,'Bug in Dielectric Tags. Missing coordinates'
-               stop
+               call log_msg(LOG_FATAL, 'PREPROCESS', 'Bug in Dielectric Tags. Missing coordinates')
             end if
 
             ! Check c1P coordinates
@@ -7378,8 +7956,7 @@ contains
             tama3 = (this%DielRegs%vols(i)%n_c2P)
 
             if ((tama2 == 0) .and. (tama3==0)) then
-               print *,'Bug in Animat Tags. Missing coordinates'
-               stop
+               call log_msg(LOG_FATAL, 'PREPROCESS', 'Bug in Animat Tags. Missing coordinates')
             end if
 
             ! Check c1P coordinates
@@ -7399,8 +7976,7 @@ contains
             tama3 = (this%DielRegs%Surfs(i)%n_c2P)
 
             if ((tama2 == 0) .and. (tama3==0)) then
-               print *,'Bug in Animat Tags. Missing coordinates'
-               stop
+               call log_msg(LOG_FATAL, 'PREPROCESS', 'Bug in Animat Tags. Missing coordinates')
             end if
 
             ! Check c1P coordinates
@@ -7420,8 +7996,7 @@ contains
             tama3 = (this%DielRegs%Lins(i)%n_c2P)
 
             if ((tama2 == 0) .and. (tama3==0)) then
-               print *,'Bug in Animat Tags. Missing coordinates'
-               stop
+               call log_msg(LOG_FATAL, 'PREPROCESS', 'Bug in Animat Tags. Missing coordinates')
             end if
 
             ! Check c1P coordinates
@@ -7452,13 +8027,11 @@ contains
                if (tama2/=0) then
                   tagtype%tag(numertag) =  this%frqdepmats%vols(i)%c(1)%tag
                else
-                  print *,'bug in tags. '
-                  stop
+                  call log_msg(LOG_FATAL, 'PREPROCESS', 'bug in tags.')
                end if
                do j = 1, tama2
                   if (trim(adjustl(this%frqdepmats%vols(i)%c(j)%tag)) /= trim(adjustl(tagtype%tag(numertag)))) then
-                     print *,'bug in tags. '
-                     stop
+                     call log_msg(LOG_FATAL, 'PREPROCESS', 'bug in tags.')
                   end if
                end do
             end if
@@ -7479,13 +8052,11 @@ contains
                if (tama2/=0) then
                   tagtype%tag(numertag) =  this%frqdepmats%surfs(i)%c(1)%tag
                else
-                  print *,'bug in tags. '
-                  stop
+                  call log_msg(LOG_FATAL, 'PREPROCESS', 'bug in tags.')
                end if
                do j = 1, tama2
                   if (trim(adjustl(this%frqdepmats%surfs(i)%c(j)%tag)) /= trim(adjustl(tagtype%tag(numertag)))) then
-                     print *,'bug in tags. '
-                     stop
+                     call log_msg(LOG_FATAL, 'PREPROCESS', 'bug in tags.')
                   end if
                end do
             end if
@@ -7506,13 +8077,11 @@ contains
                if (tama2/=0) then
                   tagtype%tag(numertag) =  this%LossyThinSurfs%cs(i)%C(1)%tag
                else
-                  print *,'bug in tags. '
-                  stop
+                  call log_msg(LOG_FATAL, 'PREPROCESS', 'bug in tags.')
                end if
                do j = 1, tama2
                   if (trim(adjustl(this%frqdepmats%lins(i)%c(j)%tag)) /= trim(adjustl(tagtype%tag(numertag)))) then
-                     print *,'bug in tags. '
-                     stop
+                     call log_msg(LOG_FATAL, 'PREPROCESS', 'bug in tags.')
                   end if
                end do
             end if
@@ -7540,13 +8109,11 @@ contains
                if (tama2/=0) then
                   tagtype%tag(numertag) =  this%twires%TW(i)%TWC(1)%tag
                else
-                  print *,'bug in tags. '
-                  stop
+                  call log_msg(LOG_FATAL, 'PREPROCESS', 'bug in tags.')
                end if
                do j = 1, tama2
                   if (trim(adjustl(this%twires%TW(i)%TWC(j)%tag)) /= trim(adjustl(tagtype%tag(numertag)))) then
-                     print *,'bug in tags. '
-                     stop
+                     call log_msg(LOG_FATAL, 'PREPROCESS', 'bug in tags.')
                   end if
                end do
             end if
@@ -7585,13 +8152,11 @@ contains
                if (tama2/=0) then
                   tagtype%tag(numertag) =  this%swires%SW(i)%swc(1)%tag
                else
-                  print *,'bug in tags. '
-                  stop
+                  call log_msg(LOG_FATAL, 'PREPROCESS', 'bug in tags.')
                end if
                do j = 1,tama2
                   if (trim(adjustl(this%swires%SW(i)%swc(j)%tag)) /= trim(adjustl(tagtype%tag(numertag)))) then
-                     print *,'bug in tags. '
-                     stop
+                     call log_msg(LOG_FATAL, 'PREPROCESS', 'bug in tags.')
                   end if
                end do
             end if
@@ -7715,9 +8280,7 @@ contains
              if (prev_components(m)%n_c1P > 0) then
                 do k = 1, prev_components(m)%n_c1P
                    if (tagToCheck == trim(adjustl(prev_components(m)%c1P(k)%tag))) then
-                      print *, error_msg
-                      print *, 'Duplicate tag found:', tagToCheck
-                      stop
+                      call log_msg(LOG_FATAL, 'PREPROCESS', trim(error_msg)//' Duplicate tag found: '//trim(tagToCheck))
                    end if
                 end do
              end if
@@ -7725,9 +8288,7 @@ contains
              if (prev_components(m)%n_c2P > 0) then
                 do k = 1, prev_components(m)%n_c2P
                    if (tagToCheck == trim(adjustl(prev_components(m)%c2P(k)%tag))) then
-                      print *, error_msg
-                      print *, 'Duplicate tag found:', tagToCheck
-                      stop
+                      call log_msg(LOG_FATAL, 'PREPROCESS', trim(error_msg)//' Duplicate tag found: '//trim(tagToCheck))
                    end if
                 end do
              end if
@@ -7810,9 +8371,7 @@ contains
              if (prev_components(m)%n_c1P > 0) then
                 do k = 1, prev_components(m)%n_c1P
                    if (tagToCheck == trim(adjustl(prev_components(m)%c1P(k)%tag))) then
-                      print *, error_msg
-                      print *, 'Duplicate tag found:', tagToCheck
-                      stop
+                      call log_msg(LOG_FATAL, 'PREPROCESS', trim(error_msg)//' Duplicate tag found: '//trim(tagToCheck))
                    end if
                 end do
              end if
@@ -7820,9 +8379,7 @@ contains
              if (prev_components(m)%n_c2P > 0) then
                 do k = 1, prev_components(m)%n_c2P
                    if (tagToCheck == trim(adjustl(prev_components(m)%c2P(k)%tag))) then
-                      print *, error_msg
-                      print *, 'Duplicate tag found:', tagToCheck
-                      stop
+                      call log_msg(LOG_FATAL, 'PREPROCESS', trim(error_msg)//' Duplicate tag found: '//trim(tagToCheck))
                    end if
                 end do
              end if
@@ -7847,8 +8404,7 @@ contains
        integer :: j
 
        if (component%nc == 0) then
-          print *, 'Bug in LossyThinSurf Tags. Missing coordinates'
-          stop
+          call log_msg(LOG_FATAL, 'PREPROCESS', 'Bug in LossyThinSurf Tags. Missing coordinates')
        end if
 
        check_tags: do j = 1, component%nc
@@ -7911,10 +8467,8 @@ contains
 
       integer :: j
 
-      if (component%N_tgc == 0) then
-         print *, 'Bug in ThinSlot Tags. Missing coordinates'
-         stop
-      end if
+      ! A zero-length slot is valid input and contributes no components.
+      if (component%N_tgc == 0) return
 
       check_tags: do j = 1, component%N_tgc
          numertag = numertag + 1

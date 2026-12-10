@@ -1,5 +1,14 @@
 cmake_minimum_required (VERSION 3.15)
 
+# ifx uses a MSVC-style front-end on Windows and does not preprocess the
+# compiler-id and ABI test sources by default. Provide /fpp before project()
+# so CMake can identify the compiler and locate its preprocessor.
+if(WIN32 AND ("$ENV{FC}" MATCHES "ifx"
+		OR "${CMAKE_Fortran_COMPILER}" MATCHES "ifx"
+		OR "${CMAKE_GENERATOR_FC}" MATCHES "ifx"))
+	set(CMAKE_Fortran_FLAGS "/fpp" CACHE STRING "Fortran compiler flags")
+endif()
+
 project(semba-fdtd LANGUAGES Fortran C)
 
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
@@ -143,6 +152,12 @@ if (CMAKE_SYSTEM_NAME MATCHES "Linux")
 		
 		set(CMAKE_Fortran_FLAGS_DEBUG "-check all,nouninit -debug full -traceback")
 
+		# ifx 2026.2 can crash in for_finalize/for__calc_num_elts while
+		# finalizing this large preprocessing routine when it is compiled with
+		# -qopenmp. The routine contains no OpenMP directives, so compile this
+		# file serially.
+		set_source_files_properties("src_main_pub/preprocess_geom.F90" PROPERTIES COMPILE_OPTIONS "-qno-openmp")
+
 	
 	elseif(CMAKE_Fortran_COMPILER_ID MATCHES "NVHPC")
 		message(STATUS "Using nvhpc flags")
@@ -155,12 +170,23 @@ elseif(CMAKE_SYSTEM_NAME MATCHES "Windows")
 	message(STATUS "Using Windows flags")
 	if(CMAKE_Fortran_COMPILER_ID MATCHES "IntelLLVM")
 		message(STATUS "Using IntelLLVM (ifx) flags")
+		# ifx on Windows uses MSVC-style options for preprocessing.
+		set(CMAKE_Fortran_COMPILE_OPTIONS_PREPROCESS_ON "/fpp")
+		set(CMAKE_Fortran_COMPILE_OPTIONS_PREPROCESS_OFF "/nofpp")
+		set(CMAKE_Fortran_PREPROCESS_SOURCE "<CMAKE_Fortran_COMPILER> /fpp <DEFINES> <INCLUDES> <FLAGS> -P <SOURCE> -Fi<PREPROCESSED_SOURCE>")
 		# MSVC links executables with a 1 MiB stack by default, which is too small
 		# for HDF output initialisation with the Intel Fortran runtime.
 		add_link_options(/STACK:67108864)
 		# HDF output creates size-dependent Fortran temporaries. Keep them off the
 		# limited Windows thread stack even when the final executable uses a larger stack.
 		add_compile_options($<$<COMPILE_LANGUAGE:Fortran>:/heap-arrays>)
+
+		# Windows builds are not compiled with OpenMP, but CompileWithOpenMP is defined
+		# globally and MPI builds call omp_set_num_threads (timestepping.F90). Link the
+		# Intel OpenMP runtime so that symbol resolves.
+		if(SEMBA_FDTD_ENABLE_MPI)
+			link_libraries(libiomp5md)
+		endif()
 
 		# This prevents a compilation error happening due to visual studio headers being too strict.
 		# It can possibly can be removed in the future.
@@ -200,13 +226,16 @@ add_library(semba-types
 )
 target_link_libraries(semba-types ${MPI_Fortran_LIBRARIES})
 
+add_subdirectory(src_utils)
+
 add_library(semba-reports
 	"src_main_pub/errorreport.F90"
+	"src_main_pub/progress.F90"
+	"src_main_pub/memoryBudget.F90"
+	"src_main_pub/parallelInfo.F90"
 	"src_main_pub/snapxdmf.F90"
 )
-target_link_libraries(semba-reports semba-types XDMF::HDF5)
-
-add_subdirectory(src_utils)
+target_link_libraries(semba-reports semba-types fdtd-utils XDMF::HDF5 ${MPI_Fortran_LIBRARIES})
 
 if(SEMBA_FDTD_ENABLE_SMBJSON)
 	add_subdirectory(src_json_parser)
@@ -301,6 +330,7 @@ add_library(semba-main
 		semba-outputs
 		fdtd-utils
 		conformal
+		fhash
 		${OUTPUT_LIBRARIES}
 		${VTK_API_LIBRARIES}
 		${SMBJSON_LIBRARIES}
@@ -315,9 +345,9 @@ if(SEMBA_FDTD_EXECUTABLE)
 	# that are defined later in the same static archive.  RESCAN is unsupported
 	# by the Windows linker used by Intel oneAPI there.
 	if (UNIX AND CMAKE_Fortran_COMPILER_ID STREQUAL "IntelLLVM")
-		target_link_libraries(semba-fdtd "$<LINK_GROUP:RESCAN,semba-main>" semba-reports)
+		target_link_libraries(semba-fdtd "$<LINK_GROUP:RESCAN,semba-main>" semba-reports fdtd-utils)
 	else()
-		target_link_libraries(semba-fdtd semba-main semba-reports)
+		target_link_libraries(semba-fdtd semba-main semba-reports fdtd-utils)
 	endif()
 	target_link_libraries(semba-fdtd ${MPI_Fortran_LIBRARIES})
 endif()

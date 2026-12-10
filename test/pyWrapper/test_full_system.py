@@ -1020,9 +1020,13 @@ def test_conformal_pec_overrides_overlapping_sgbc(tmp_path):
 
 @pytest.mark.sgbc
 @pytest.mark.probes
+@pytest.mark.codemodel
 def test_current_orientation(tmp_path):
     """Verify bulk-current sign follows source rather than mesh orientation."""
     fn = CASES_FOLDER + "current_orientation/currentOrientation.fdtd.json"
+    # The generator uses the XSPICE 'filesource' code model. Without it the
+    # circuit is not parsed, the current stays at 0 and the asserts pass anyway.
+    setNgspice(tmp_path)
     solver = FDTD(fn, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
 
     solver["mesh"]["elements"][12]["coordinateIds"] = [1, 2]
@@ -2284,17 +2288,14 @@ def test_conformal_delay(tmp_path):
     t4 = t[front["field"].argmin()]
 
     solver["materialAssociations"][0]["elementIds"] = [5]
+    coordinate_id_to_position = {
+        coordinate["id"]: coordinate["relativePosition"]
+        for coordinate in solver["mesh"]["elements"][4]["coordinates"]
+    }
     n = 4
     for i in range(1, n):
-        solver["mesh"]["coordinates"][6]["relativePosition"][2] = 4.0 + i * 1.0 / n
-        solver["mesh"]["coordinates"][7]["relativePosition"][2] = 4.0 + i * 1.0 / n
-        solver["mesh"]["coordinates"][8]["relativePosition"][2] = 4.0 + i * 1.0 / n
-        solver["mesh"]["coordinates"][9]["relativePosition"][2] = 4.0 + i * 1.0 / n
-        solver["mesh"]["coordinates"][15]["relativePosition"][2] = 4.0 + i * 1.0 / n
-        solver["mesh"]["coordinates"][16]["relativePosition"][2] = 4.0 + i * 1.0 / n
-        solver["mesh"]["coordinates"][17]["relativePosition"][2] = 4.0 + i * 1.0 / n
-        solver["mesh"]["coordinates"][18]["relativePosition"][2] = 4.0 + i * 1.0 / n
-        solver["mesh"]["coordinates"][19]["relativePosition"][2] = 4.0 + i * 1.0 / n
+        for coordinate_id in (7, 8, 9, 10, 16, 17, 18, 19, 20):
+            coordinate_id_to_position[coordinate_id][2] = 4.0 + i * 1.0 / n
 
         solver.cleanUp()
         solver.run()
@@ -3007,3 +3008,61 @@ def test_slotted_box_shielding_effectiveness(tmp_path):
     assert np.allclose(
         shielding_effectiveness, robinson_se, atol=robinson_tolerance_db, rtol=0.0
     )
+
+
+@pytest.mark.dielectric
+@pytest.mark.probes
+def test_lorentz_res2_s11(tmp_path):
+    """Verify the resonant Lorentz slab S11 matches the dgtd and scikit-rf vectors."""
+    fn = CASES_FOLDER + "lorentz/lorentz_res2.fdtd.json"
+    solver = FDTD(fn, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
+    solver.run()
+    probe = Probe(_get_solved_probe_folder(solver, "reflection"))
+
+    reference = np.loadtxt(OUTPUTS_FOLDER + "lorentz_res2_s11.dat", skiprows=1)
+    frequencies = reference[:, 0]
+    time = probe["time"].to_numpy()
+    field = probe["field"].to_numpy()
+    incident = probe["incident"].to_numpy()
+    s11 = dtft(field - incident, time, frequencies) / dtft(
+        incident, time, frequencies
+    )
+    check_values_are_comparable(s11)
+
+    magnitude = 20.0 * np.log10(np.abs(s11))
+    phase = np.rad2deg(np.angle(s11))
+    for db, deg in (
+        (reference[:, 1], reference[:, 2]),
+        (reference[:, 3], reference[:, 4]),
+    ):
+        assert np.all(np.abs(magnitude - db) < 0.5)
+        assert np.all(np.abs((phase - deg + 180.0) % 360.0 - 180.0) < 15.0)
+
+
+@pytest.mark.dielectric
+@pytest.mark.probes
+def test_lorentz_plasma_s11(tmp_path):
+    """Verify the cold-plasma Lorentz slab S11 matches the dgtd and scikit-rf vectors."""
+    fn = CASES_FOLDER + "lorentz/lorentz_plasma.fdtd.json"
+    solver = FDTD(fn, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
+    solver.run()
+    probe = Probe(_get_solved_probe_folder(solver, "reflection"))
+
+    reference = np.loadtxt(OUTPUTS_FOLDER + "lorentz_plasma_s11.dat", skiprows=1)
+    frequencies = reference[:, 0]
+    time = probe["time"].to_numpy()
+    field = probe["field"].to_numpy()
+    incident = probe["incident"].to_numpy()
+    s11 = dtft(field - incident, time, frequencies) / dtft(
+        incident, time, frequencies
+    )
+    check_values_are_comparable(s11)
+
+    magnitude = 20.0 * np.log10(np.abs(s11))
+    phase = np.rad2deg(np.angle(s11))
+    for db, deg in (
+        (reference[:, 1], reference[:, 2]),
+        (reference[:, 3], reference[:, 4]),
+    ):
+        assert np.all(np.abs(magnitude - db) < 0.5)
+        assert np.all(np.abs((phase - deg + 180.0) % 360.0 - 180.0) < 15.0)

@@ -18,20 +18,18 @@ extern "C" int test_output_point_interface_owner();
 extern "C" int test_output_collective_contract();
 extern "C" int test_output_publication_contract();
 extern "C" int test_output_metadata_contract_edges();
+extern "C" int test_keep_previous_run_files();
 extern "C" int test_output_transport_serial();
 
 // Artifact metadata and binary layout.
 extern "C" int test_atomic_file_replacement();
-extern "C" int test_portable_binary_output();
-extern "C" int test_output_binary_fragment_layout();
 extern "C" int test_output_binary_native_precision();
-extern "C" int test_output_binary_mixed_complex_layout();
-extern "C" int test_output_binary_append_real64();
-extern "C" int test_output_binary_append_empty_real64();
 
 // Probe lifecycle behaviour.
 extern "C" int test_init_point_probe();
+extern "C" int test_output_names_derotate_mpidir();
 extern "C" int test_init_point_probe_with_incident();
+extern "C" int test_estimate_point_probe_memory();
 extern "C" int test_line_probe_integral();
 extern "C" int test_line_probe_empty_path();
 extern "C" int test_line_probe_dat_output();
@@ -45,6 +43,7 @@ extern "C" int test_multiple_flush_point_probe();
 extern "C" int test_init_movie_probe();
 extern "C" int test_update_movie_probe();
 extern "C" int test_time_buffer_capacity();
+extern "C" int test_flush_cadence_from_counts();
 extern "C" int test_flush_movie_probe();
 extern "C" int test_close_movie_probe();
 extern "C" int test_init_frequency_slice_probe();
@@ -89,22 +88,18 @@ TEST(output, test_metadata_contract_edges) { EXPECT_EQ(0, test_output_metadata_c
 TEST(output, test_transport_serial) { EXPECT_EQ(0, test_output_transport_serial()); }
 // Replaces a completed file without exposing a partial target.
 TEST(output, test_atomic_file_replacement) { EXPECT_EQ(0, test_atomic_file_replacement()); }
-// Writes portable little-endian real64 binary data through the production append API.
-TEST(output, test_portable_binary_output) { EXPECT_EQ(0, test_portable_binary_output()); }
-// Requires identity metadata for binary fragments.
-TEST(output, test_binary_fragment_layout) { EXPECT_EQ(0, test_output_binary_fragment_layout()); }
+// Moves the files of the previous run aside when a run is resumed.
+TEST(output, test_keep_previous_run_files) { EXPECT_EQ(0, test_keep_previous_run_files()); }
 // Selects the highest supported native precision for mixed-value records.
 TEST(output, test_binary_native_precision) { EXPECT_EQ(0, test_output_binary_native_precision()); }
-// Accepts coordinate-plus-complex records at the selected record precision.
-TEST(output, test_binary_mixed_complex_layout) { EXPECT_EQ(0, test_output_binary_mixed_complex_layout()); }
-// Appends complete double-precision records without replacing prior samples.
-TEST(output, test_binary_append_real64) { EXPECT_EQ(0, test_output_binary_append_real64()); }
-// Treats an empty double-precision batch as a successful no-op append.
-TEST(output, test_binary_append_empty_real64) { EXPECT_EQ(0, test_output_binary_append_empty_real64()); }
 // Registers a point probe and its declared output paths.
 TEST(output, test_initialize_point_probe) { EXPECT_EQ(0, test_init_point_probe()); }
+// Writes probe names in the original axes after an -mpidir rotation.
+TEST(output, test_output_names_derotate_mpidir) { EXPECT_EQ(0, test_output_names_derotate_mpidir()); }
 // Declares the incident field alongside point-probe time samples.
 TEST(output, test_initialize_point_probe_with_incident) { EXPECT_EQ(0, test_init_point_probe_with_incident()); }
+// Estimates point-probe memory as one flush window of time samples.
+TEST(output, test_estimate_point_probe_memory) { EXPECT_EQ(0, test_estimate_point_probe_memory()); }
 // Preserves the signed mixed-direction electric-field line integral.
 TEST(output, test_line_probe_integral) { EXPECT_EQ(0, test_line_probe_integral()); }
 // Keeps an empty line discoverable without fabricating measurements.
@@ -130,7 +125,8 @@ TEST(output, test_init_movie_probe_for_pec_surface) { EXPECT_EQ(0, test_init_mov
 TEST(output, test_update_movie_probe_for_pec_surface) { EXPECT_EQ(0, test_update_movie_probe()); }
 // Sizes time buffers to the samples taken between periodic flushes.
 TEST(output, test_time_buffer_capacity) { EXPECT_EQ(0, test_time_buffer_capacity()); }
-// Flushes movie data and creates binary, HDF5, and XDMF artifacts.
+TEST(output, test_flush_cadence_from_counts) { EXPECT_EQ(0, test_flush_cadence_from_counts()); }
+// Flushes movie data and creates HDF5 and XDMF artifacts without a binary payload.
 TEST(output, test_flush_movie_probe_data) { EXPECT_EQ(0, test_flush_movie_probe()); }
 // Closes a movie writer without publishing a JSON sidecar.
 TEST(output, test_close_movie_probe_data) { EXPECT_EQ(0, test_close_movie_probe()); }
