@@ -1,7 +1,7 @@
 module conformal_sgbc_m
 
    use FDETYPES_m, only: RKIND, RKIND_TIME, SGBCMaterialProfile_t, EPSILON_VACUUM, MU_VACUUM, edge_t, intersect_t
-   use Report_m, only: WarnErrReport
+   use Report_m, only: log_msg, LOG_ERROR
    implicit none
 
 
@@ -65,11 +65,11 @@ contains
 
       call this%destroy()
       if (profile%num_layers <= 0) then
-         call WarnErrReport('Cannot initialize a conformal SGBC with an empty material profile.', .true.)
+         call log_msg(LOG_ERROR, 'CONFORMAL_SGBC', 'Cannot initialize a conformal SGBC with an empty material profile.')
          return
       end if
       if (depth == 0 .and. profile%num_layers > 1) then
-         call WarnErrReport('Conformal SGBC depth 0 only supports a single material layer.', .true.)
+         call log_msg(LOG_ERROR, 'CONFORMAL_SGBC', 'Conformal SGBC depth 0 only supports a single material layer.')
          return
       end if
 

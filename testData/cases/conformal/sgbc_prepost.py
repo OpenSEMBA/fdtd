@@ -53,6 +53,7 @@ solver.run()
 
 # %% Postprocess
 back = Probe(solver.getSolvedProbeFolders("back")[0])
+front = Probe(solver.getSolvedProbeFolders("front")[0])
 # plt.plot(back['time'], back['incident'], label='incident')    
 # plt.plot(back['time'],  back['field'], label='back')
 # plt.legend()
@@ -93,4 +94,14 @@ plt.grid(which='both')
 plt.xscale('log')
 plt.legend()
 
+# %%
+t = back['time']
+
+plt.figure()
+plt.plot(t, front['incident'], label="incident")
+plt.plot(t, back['field'], '.',label="transmitted")
+plt.plot(t, front['field'], label="reflected")
+plt.grid(which='both')
+plt.xlim(0,3e-9)
+plt.legend()
 # %%

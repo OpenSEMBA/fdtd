@@ -10,6 +10,7 @@
 #endif
 #ifdef CompileWithSMBJSON
     #include "smbjson/smbjson_tests.h"
+    #include "lorentz/lorentz_tests.h"
     #include "unit/rotate/rotate_tests.h"
     #include "unit/output/output_tests.h"
     #include "wires/wires_tests.h"
@@ -18,6 +19,8 @@
 #include "conformal/conformal_tests.h"
 #include "borders/border_tests.h"
 #include "unit/preprocess/preprocess_tests.h"
+#include "unit/report/report_tests.h"
+#include "unit/memory/memory_tests.h"
 #include "healer/healer_tests.h"
 #include "sgbc/sgbc_tests.h"
 

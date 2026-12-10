@@ -63,6 +63,23 @@ def test_fdtd_set_new_folder_to_run(tmp_path):
     assert solver.hasFinishedSuccessfully()
 
 @pytest.mark.planewave
+def test_report_contains_parallel_configuration(tmp_path):
+    input_filename = os.path.join(CASES_FOLDER, "planewave", "pw-in-box.fdtd.json")
+    solver = FDTD(input_filename, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
+    solver["general"]["numberOfSteps"] = 1
+
+    solver.run()
+    assert solver.hasFinishedSuccessfully()
+
+    report = Path(tmp_path) / f"{solver.getCaseName()}_Report.txt"
+    assert report.is_file()
+    text = report.read_text()
+    assert "Parallel configuration:" in text
+    assert "MPI processes:" in text
+    assert "OpenMP threads per process:" in text
+
+
+@pytest.mark.planewave
 def test_fdtd_with_string_args(tmp_path):
     input_filename = os.path.join(CASES_FOLDER, "planewave", "pw-in-box.fdtd.json")
     solver = FDTD(input_filename, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path, flags="-h")
@@ -783,17 +800,25 @@ def test_fill_mixed_conformal_volume_and_surfaces(tmp_path):
                   run_in_folder=tmp_path, flags=['-mapvtk'])
     solver['general']['numberOfSteps'] = 1
 
-    solver['mesh']['coordinates'].extend([
-        {"id": 28, "relativePosition": [5.5, 5, 5]},
-        {"id": 29, "relativePosition": [5.5, 6, 5]},
-        {"id": 30, "relativePosition": [5.5, 5, 6]},
-        {"id": 31, "relativePosition": [7.5, 5, 5]},
-        {"id": 32, "relativePosition": [7.5, 6, 5]},
-        {"id": 33, "relativePosition": [7.5, 5, 6]},
-    ])
     solver['mesh']['elements'].extend([
-        {"id": 5, "type": "conformal", "subtype": "surface", "intervals": [], "triangles": [[28, 29, 30]]},
-        {"id": 6, "type": "conformal", "subtype": "surface", "intervals": [], "triangles": [[31, 32, 33]]},
+        {
+            "id": 5, "type": "conformal", "subtype": "surface", "intervals": [],
+            "coordinates": [
+                {"id": 1, "relativePosition": [5.5, 5, 5]},
+                {"id": 2, "relativePosition": [5.5, 6, 5]},
+                {"id": 3, "relativePosition": [5.5, 5, 6]},
+            ],
+            "triangles": [[1, 2, 3]],
+        },
+        {
+            "id": 6, "type": "conformal", "subtype": "surface", "intervals": [],
+            "coordinates": [
+                {"id": 1, "relativePosition": [7.5, 5, 5]},
+                {"id": 2, "relativePosition": [7.5, 6, 5]},
+                {"id": 3, "relativePosition": [7.5, 5, 6]},
+            ],
+            "triangles": [[1, 2, 3]],
+        },
     ])
     solver['materialAssociations'][0]['elementIds'].extend([5, 6])
 
@@ -818,7 +843,7 @@ def test_partial_triangle_on_grid_face_is_conformal(tmp_path):
         2: [8, 1, 0],
         4: [8, 0, 1],
     }
-    for coordinate in solver['mesh']['coordinates']:
+    for coordinate in solver['mesh']['elements'][0]['coordinates']:
         if coordinate['id'] in positions:
             coordinate['relativePosition'] = positions[coordinate['id']]
     solver['mesh']['elements'][0]['triangles'] = [[1, 2, 4]]
@@ -1097,6 +1122,19 @@ def test_one_cell_PEC_surface_Jprobe(tmp_path):
         expected_tag = 0 if probe_component == "z" else 64
         assert_current_movie_has_tag_number(solver, {(3, 3, 3): expected_tag, (0, 0, 0): 0})
         assert current_movie_geometry_all_tag_counts(solver)[64] == 5
+
+
+@pytest.mark.probes
+def test_current_density_movie_without_component_defaults_to_magnitude(tmp_path):
+    input_filename = CASES_FOLDER + "observation/one_cell_surface_Jprobe.fdtd.json"
+    solver = FDTD(input_filename=input_filename, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
+
+    solver["general"]["numberOfSteps"] = 1
+    del solver["probes"][0]["component"]
+    solver.run()
+
+    assert Path(solver.getCurrentMovie()).is_file()
+    assert current_movie_geometry_all_tag_counts(solver)[64] == 5
 
 
 def test_one_cell_SGBC_surface_Jprobe(tmp_path):

@@ -62,6 +62,12 @@ module MPIcomm_m
    type(t_databuf_Set_t),save, target :: databuf_SetH
    type(t_databuf_Set_t),save, target :: databuf_SetE
    public FlushMPI_E_Cray,FlushMPI_H_Cray,InitMPI_Cray
+   public barrier_timed,wait_requests_timed
+   public exchange_z_neighbours
+
+   interface exchange_z_neighbours
+      module procedure exchange_z_neighbours_real, exchange_z_neighbours_int
+   end interface
 
    public InitExtraFlushMPI_Cray
 
@@ -204,7 +210,7 @@ contains
       if (padding >= minval(trancos)) then
          buff='Number of cells per processor less than 2. Decrease the number of MPI processors'
 !I try to recover from this error
-         call stoponerror(layoutnumber,num_procs,buff,.true.); 
+         call log_msg(LOG_FATAL, 'MPI', buff); 
          if (associated(cZe)) deallocate(cZe,cZi)
          if (associated(mpizcom)) deallocate(mpizcom,mpizfin)
          if (associated(trancos)) deallocate(trancos)
@@ -213,7 +219,7 @@ contains
       end if
       if (minval(trancos) <= 2) then
          buff='Number of cells per processor less than 2. Decrease the number of MPI processors'
-         call stoponerror(layoutnumber,num_procs,buff,.true.)
+         call log_msg(LOG_FATAL, 'MPI', buff)
          if (associated(cZe)) deallocate(cZe,cZi)
          if (associated(mpizcom)) deallocate(mpizcom,mpizfin)
          if (associated(trancos)) deallocate(trancos)
@@ -278,7 +284,7 @@ contains
          if (resume.and.(Slices /= SlicesOriginales)) then
             buff='Different resumed/original MPI slices: ' &
             //trim(adjustl(Slices))//' '//trim(adjustl(SlicesOriginales))
-            call StopOnError(layoutnumber,num_procs,buff)
+            call log_msg(LOG_FATAL, 'MPI', buff)
          end if
          call print11(layoutnumber,trim(adjustl(slices)))
          do ilay=0,num_procs-1
@@ -296,7 +302,7 @@ contains
              (mpiZfin(layoutnumber)-mpiZcom(layoutnumber)<=minval(sggPMLNumLayers_original))) then
            write(buff,'(a,i3,i3)') trim(adjustl(whoami))//' Minimum slice sizes along MPI should be larger that PML number of layers ', &
               mpiZfin(layoutnumber)-mpiZcom(layoutnumber), minval(sggPMLNumLayers_original)
-            call StopOnError(layoutnumber,num_procs,buff)
+            call log_msg(LOG_FATAL, 'MPI', buff)
       end if
       deallocate(cZE,cZI,trancos,mpizcom,mpizfin)
 
@@ -509,7 +515,7 @@ contains
 
       if (ierr1+ierr2+ierr3+ierr4+ierr5+ierr6+ierr7+ierr8+ierr9+ierr10+ierr11+ierr12+ierr100+ierr100b+ &
       jerr1+jerr2+jerr3+jerr4+jerr5+jerr6+jerr7+jerr8+jerr9+jerr10+jerr11+jerr12+jerr100+jerr100b /= 0) &
-      call StopOnError(layoutnumber,num_procs,'FLUSHMPI')
+      call log_msg(LOG_FATAL, 'MPI', 'FLUSHMPI')
 
       return
    end subroutine
@@ -581,7 +587,7 @@ contains
 
       if (ierr1+ierr2+ierr3+ierr4+ierr5+ierr6+ierr7+ierr8+ierr9+ierr10+ierr11+ierr12+ierr100+ierr100b+ &
       jerr1+jerr2+jerr3+jerr4+jerr5+jerr6+jerr7+jerr8+jerr9+jerr10+jerr11+jerr12+jerr100+jerr100b /= 0) &
-      call StopOnError(layoutnumber,num_procs,'FLUSHMPI')
+      call log_msg(LOG_FATAL, 'MPI', 'FLUSHMPI')
 
       return
    end subroutine
@@ -850,15 +856,15 @@ contains
       !
       if ((layoutnumber/=0    ).and.(ierr1+ierr2+ierr3+ierr4 /= 0)) then
          write(buff,*) 'FLUSHMPI ierr1,ierr2,ierr3,ierr4',LAYOUTNUMBER+1_4,ierr1,ierr2,ierr3,ierr4
-         call stoponerror (layoutnumber,num_procs,buff)
+         call log_msg(LOG_FATAL, 'MPI', buff)
       end if
       if ((layoutnumber/=num_procs-1).and.(ierr5+ierr6+ierr7+ierr8 /= 0)) then
          write(buff,*) 'FLUSHMPI ierr5,ierr6,ierr7,ierr8',LAYOUTNUMBER+1_4,ierr5,ierr6,ierr7,ierr8
-         call stoponerror (layoutnumber,num_procs,buff)
+         call log_msg(LOG_FATAL, 'MPI', buff)
       end if
       if (ierr9+ierr10+ierr11+ierr12 /= 0) then
          write(buff,*) 'FLUSHMPI ierr9,ierr10,ierr11,ierr12',LAYOUTNUMBER+1_4,ierr9,ierr10,ierr11,ierr12
-         call stoponerror (layoutnumber,num_procs,buff)
+         call log_msg(LOG_FATAL, 'MPI', buff)
       end if
       return
    end subroutine newFlushWiresMPIorigindexInfo
@@ -918,15 +924,15 @@ contains
       !
       if ((layoutnumber/=0    ).and.(ierr1+ierr2+ierr3+ierr4 /= 0)) then
          write(buff,*) 'FLUSHMPI ierr1,ierr2,ierr3,ierr4',LAYOUTNUMBER+1_4,ierr1,ierr2,ierr3,ierr4
-         call stoponerror (layoutnumber,num_procs,buff)
+         call log_msg(LOG_FATAL, 'MPI', buff)
       end if
       if ((layoutnumber/=num_procs-1).and.(ierr5+ierr6+ierr7+ierr8 /= 0)) then
          write(buff,*) 'FLUSHMPI ierr5,ierr6,ierr7,ierr8',LAYOUTNUMBER+1_4,ierr5,ierr6,ierr7,ierr8
-         call stoponerror (layoutnumber,num_procs,buff)
+         call log_msg(LOG_FATAL, 'MPI', buff)
       end if
       if (ierr9+ierr10+ierr11+ierr12 /= 0) then
          write(buff,*) 'FLUSHMPI ierr9,ierr10,ierr11,ierr12',LAYOUTNUMBER+1_4,ierr9,ierr10,ierr11,ierr12
-         call stoponerror (layoutnumber,num_procs,buff)
+         call log_msg(LOG_FATAL, 'MPI', buff)
       end if
       return
    end subroutine newFlushWiresMPI
@@ -988,15 +994,15 @@ contains
       !
       if ((layoutnumber/=0    ).and.(ierr1+ierr2+ierr3+ierr4 /= 0)) then
          write(buff,*) 'FLUSHMPI ierr1,ierr2,ierr3,ierr4',LAYOUTNUMBER+1_4,ierr1,ierr2,ierr3,ierr4
-         call stoponerror (layoutnumber,num_procs,buff)
+         call log_msg(LOG_FATAL, 'MPI', buff)
       end if
       if ((layoutnumber/=num_procs-1).and.(ierr5+ierr6+ierr7+ierr8 /= 0)) then
          write(buff,*) 'FLUSHMPI ierr5,ierr6,ierr7,ierr8',LAYOUTNUMBER+1_4,ierr5,ierr6,ierr7,ierr8
-         call stoponerror (layoutnumber,num_procs,buff)
+         call log_msg(LOG_FATAL, 'MPI', buff)
       end if
       if (ierr9+ierr10+ierr11+ierr12 /= 0) then
          write(buff,*) 'FLUSHMPI ierr9,ierr10,ierr11,ierr12',LAYOUTNUMBER+1_4,ierr9,ierr10,ierr11,ierr12
-         call stoponerror (layoutnumber,num_procs,buff)
+         call log_msg(LOG_FATAL, 'MPI', buff)
       end if
       return
    end subroutine
@@ -1421,15 +1427,124 @@ contains
       !---------------- ends InitMPI_Cray -----------------------------------------------------------
       return
    end subroutine InitMPI_Cray
-   !**************************************************************************************************
+   subroutine wait_requests_timed(reqs, peer)
+   !Waits for the requests without blocking forever: a neighbour that stops answering aborts the run.
+   !shortcut: busy polling keeps one core at 100% while waiting, as the blocking wait did, add a short sleep between polls if idle CPU matters.
+      integer, dimension(:), intent(inout) :: reqs
+      integer, intent(in), optional :: peer
+      real(kind=8) :: t0
+      character(len=BUFSIZE) :: buff
+      integer :: ierr
+      logical :: done
+      call MPI_Testall(size(reqs), reqs, done, MPI_STATUSES_IGNORE, ierr)
+      if (done) return
+      t0 = MPI_Wtime()
+      do while (.not. done)
+         call MPI_Testall(size(reqs), reqs, done, MPI_STATUSES_IGNORE, ierr)
+         if (.not. done .and. MPI_Wtime() - t0 > sync_timeout_s()) then
+            if (present(peer)) then
+               write (buff, '(a,i0,a,f0.1,a)') 'No answer from a neighbour rank ', peer, ' after ', sync_timeout_s(), &
+                  ' s during the halo exchange. Set SEMBA_FDTD_SYNC_TIMEOUT_S to change the limit.'
+            else
+               write (buff, '(a,f0.1,a)') 'No answer from a neighbour rank after ', sync_timeout_s(), &
+                  ' s during the halo exchange. Set SEMBA_FDTD_SYNC_TIMEOUT_S to change the limit.'
+            end if
+            call log_msg(LOG_FATAL, 'MPI', buff)
+         end if
+      end do
+   end subroutine wait_requests_timed
+   subroutine exchange_z_neighbours_real(send_up, recv_up, send_down, recv_down, layoutnumber, num_procs, tag)
+   !Sends send_up to rank layoutnumber+1 and send_down to rank layoutnumber-1 and receives their
+   !counterparts. Empty buffers are skipped, so both sides must agree on the sizes beforehand.
+   !Messages travelling up use tag, messages travelling down use tag+1.
+      real(kind=RKIND), dimension(:), contiguous, intent(in) :: send_up, send_down
+      real(kind=RKIND), dimension(:), contiguous, intent(inout) :: recv_up, recv_down
+      integer(kind=4), intent(in) :: layoutnumber, num_procs, tag
+      integer, dimension(4) :: reqs
+      integer :: n, ierr
+      n = 0
+      if (layoutnumber < num_procs - 1) then
+         if (size(recv_up) > 0) then
+            n = n + 1
+            call MPI_IRECV(recv_up, size(recv_up), REALSIZE, layoutnumber + 1, tag + 1, SUBCOMM_MPI, reqs(n), ierr)
+         end if
+         if (size(send_up) > 0) then
+            n = n + 1
+            call MPI_ISEND(send_up, size(send_up), REALSIZE, layoutnumber + 1, tag, SUBCOMM_MPI, reqs(n), ierr)
+         end if
+      end if
+      if (layoutnumber > 0) then
+         if (size(recv_down) > 0) then
+            n = n + 1
+            call MPI_IRECV(recv_down, size(recv_down), REALSIZE, layoutnumber - 1, tag, SUBCOMM_MPI, reqs(n), ierr)
+         end if
+         if (size(send_down) > 0) then
+            n = n + 1
+            call MPI_ISEND(send_down, size(send_down), REALSIZE, layoutnumber - 1, tag + 1, SUBCOMM_MPI, reqs(n), ierr)
+         end if
+      end if
+      if (n > 0) call wait_requests_timed(reqs(1:n))
+   end subroutine exchange_z_neighbours_real
+
+   subroutine exchange_z_neighbours_int(send_up, recv_up, send_down, recv_down, layoutnumber, num_procs, tag)
+   !Integer counterpart of exchange_z_neighbours_real.
+      integer(kind=4), dimension(:), contiguous, intent(in) :: send_up, send_down
+      integer(kind=4), dimension(:), contiguous, intent(inout) :: recv_up, recv_down
+      integer(kind=4), intent(in) :: layoutnumber, num_procs, tag
+      integer, dimension(4) :: reqs
+      integer :: n, ierr
+      n = 0
+      if (layoutnumber < num_procs - 1) then
+         if (size(recv_up) > 0) then
+            n = n + 1
+            call MPI_IRECV(recv_up, size(recv_up), MPI_INTEGER, layoutnumber + 1, tag + 1, SUBCOMM_MPI, reqs(n), ierr)
+         end if
+         if (size(send_up) > 0) then
+            n = n + 1
+            call MPI_ISEND(send_up, size(send_up), MPI_INTEGER, layoutnumber + 1, tag, SUBCOMM_MPI, reqs(n), ierr)
+         end if
+      end if
+      if (layoutnumber > 0) then
+         if (size(recv_down) > 0) then
+            n = n + 1
+            call MPI_IRECV(recv_down, size(recv_down), MPI_INTEGER, layoutnumber - 1, tag, SUBCOMM_MPI, reqs(n), ierr)
+         end if
+         if (size(send_down) > 0) then
+            n = n + 1
+            call MPI_ISEND(send_down, size(send_down), MPI_INTEGER, layoutnumber - 1, tag + 1, SUBCOMM_MPI, reqs(n), ierr)
+         end if
+      end if
+      if (n > 0) call wait_requests_timed(reqs(1:n))
+   end subroutine exchange_z_neighbours_int
+
+   subroutine barrier_timed(comm)
+   !Barrier with the same timeout as wait_requests_timed.
+      integer, intent(in) :: comm
+      integer, dimension(1) :: req
+      integer :: ierr
+      call MPI_Ibarrier(comm, req(1), ierr)
+      call wait_requests_timed(req)
+   end subroutine barrier_timed
+   real(kind=8) function sync_timeout_s()
+   !Seconds to wait for a neighbour before aborting. Default 600, override with SEMBA_FDTD_SYNC_TIMEOUT_S.
+      real(kind=8), save :: cached = -1.0_8
+      character(len=32) :: text
+      integer :: status, iostatus
+      if (cached < 0.0_8) then
+         cached = 600.0_8
+         call get_environment_variable('SEMBA_FDTD_SYNC_TIMEOUT_S', text, status=status)
+         if (status == 0) then
+            read (text, *, iostat=iostatus) cached
+            if (iostatus /= 0) cached = 600.0_8
+         end if
+      end if
+      sync_timeout_s = cached
+   end function sync_timeout_s
    subroutine FlushMPI_H_Cray
       !---------------- local variables ------------------------------------------------------------
       type(t_databuf_t), pointer :: databuf_Up, databuf_Down
-      integer :: ierr
       integer, dimension(4) :: req1, req2
       integer, dimension(2) :: req1b, req2b
-      integer, dimension(MPI_STATUS_SIZE, 4) :: status1, status2
-      integer, dimension(MPI_STATUS_SIZE, 2) :: status1b, status2b
       !---------------- starts FlushMPI_H -----------------------------------------------------------
       databuf_Up => databuf_SetH%databuf_Up
       databuf_Down => databuf_SetH%databuf_Down
@@ -1448,15 +1563,15 @@ contains
       ! jag: I check that there has been Rx of all my receptions with MPI_TEST
       ! if so I continue. I do not think there is much difference
       if(databuf_SetH%syncDown .OR. databuf_SetH%pbcDown) then
-         call MPI_WAITALL(4_4, req2, status2, ierr)
+         call wait_requests_timed(req2, databuf_Down%ip_target)
          if(databuf_Down%FlushExtraInfo) then
-            call MPI_WAITALL(2_4, req2b, status2b, ierr)
+            call wait_requests_timed(req2b, databuf_Down%ip_target)
          end if
       end if
       if(databuf_SetH%syncUp .OR. databuf_SetH%pbcUp) then
-         call MPI_WAITALL(4_4, req1, status1, ierr)
+         call wait_requests_timed(req1, databuf_Up%ip_target)
          if(databuf_Up%FlushExtraInfo) then
-            call MPI_WAITALL(2_4, req1b, status1b, ierr)
+            call wait_requests_timed(req1b, databuf_Up%ip_target)
          end if
       end if
       !   call MPI_Barrier(SUBCOMM_MPI,ierr)
@@ -1510,11 +1625,8 @@ contains
    subroutine FlushMPI_E_Cray
       !---------------- local variables ------------------------------------------------------------
       type(t_databuf_t), pointer :: databuf_Up, databuf_Down
-      integer :: ierr
       integer, dimension(2) :: req1, req2
       integer, dimension(4) :: req1b, req2b
-      integer, dimension(MPI_STATUS_SIZE, 2) :: status1, status2
-      integer, dimension(MPI_STATUS_SIZE, 4) :: status1b, status2b
       !---------------- starts FlushMPI_E -----------------------------------------------------------
       databuf_Up => databuf_SetE%databuf_Up
       databuf_Down => databuf_SetE%databuf_Down
@@ -1532,14 +1644,14 @@ contains
       !------------------------------------------->
       if(databuf_SetE%syncDown .OR. databuf_SetE%pbcDown .or. databuf_down%FlushExtraInfo) then
          if(databuf_Down%FlushExtraInfo) then
-            call MPI_WAITALL(2_4, req2, status2, ierr)
-            call MPI_WAITALL(4_4, req2b, status2b, ierr)
+            call wait_requests_timed(req2, databuf_Down%ip_target)
+            call wait_requests_timed(req2b, databuf_Down%ip_target)
          end if
       end if
       if(databuf_SetE%syncUp .OR. databuf_SetE%pbcUp .or. databuf_up%FlushExtraInfo) then
          if(databuf_Up%FlushExtraInfo) then
-            call MPI_WAITALL(2_4, req1, status1, ierr)
-            call MPI_WAITALL(4_4, req1b, status1b, ierr)
+            call wait_requests_timed(req1, databuf_Up%ip_target)
+            call wait_requests_timed(req1b, databuf_Up%ip_target)
          end if
       end if
       !   call MPI_Barrier(SUBCOMM_MPI,ierr)
@@ -1727,7 +1839,7 @@ contains
             databufE%buf_x_tx => Ex(ExXI: ExXE, ExYI: ExYE, comZ+1)
             databufE%buf_x_rx => Ex(ExXI: ExXE, ExYI: ExYE, comZ-1)
             databufE%buf_y_tx => Ey(EyXI: EyXE, EyYI: EyYE, comZ+1)
-            databufE%buf_y_rx => Ey(EyXI: EyXE, EyYI: EyYI, comZ-1)
+            databufE%buf_y_rx => Ey(EyXI: EyXE, EyYI: EyYE, comZ-1)
          end if
       end if
       !---------------- ends InitExtraFlushMPI_Cray ------------------------------------------------
@@ -1745,7 +1857,8 @@ module build_t_linea_mpi_m
 #ifdef CompileWithMPI
    !
    use NFDETypes_m
-   
+   use Report_m, only: log_msg, LOG_ERROR
+
 contains
 
 
@@ -1780,7 +1893,7 @@ contains
     call MPI_Type_create_struct(number,block_lengths,displacements,&
                     typelist,mesg_mpi_t_line,ierr)
     if (ierr /= 0) then
-        print *, 'got an error in type create: ', ierr
+        call log_msg(LOG_ERROR, 'MPI', 'MPI_Type_create_struct failed for the message line type')
         call MPI_Abort(SUBCOMM_MPI, ierr, ierr)
     end if
 
@@ -1788,7 +1901,7 @@ contains
     ! for communication
     call MPI_TYPE_COMMIT(mesg_mpi_t_line,ierr)
     if (ierr /= 0) then
-        print *, 'got an error in type commit: ', ierr
+        call log_msg(LOG_ERROR, 'MPI', 'MPI_Type_commit failed for the message line type')
         call MPI_Abort(SUBCOMM_MPI, ierr, ierr)
     end if
 

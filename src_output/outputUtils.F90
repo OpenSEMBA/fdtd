@@ -3,15 +3,21 @@ module outputUtils_m
    use outputTypes_m
    use domain_m
    use report_m
+   use directoryUtils_m, only: create_file_with_path, set_aside_previous_files, atomic_replace_file, delete_file
    implicit none
    integer(kind=SINGLE), parameter :: FILE_UNIT = 400
 
    private
 
+   ! Time-domain text probes opened on resume drop the rows after this time; negative means do not trim.
+   real(kind=RKIND_TIME), save :: resume_trim_time = -1.0_RKIND_TIME
+
    !===========================
    !  Public interface summary
    !===========================
    public :: new_cell_coordinate
+   public :: keep_previous_run_files
+   public :: set_resume_trim_time
    public :: get_coordinates_extension
    public :: get_prefix_extension
    public :: get_field_component
@@ -31,6 +37,8 @@ module outputUtils_m
    public :: computeJ2
    public :: fieldo
    public :: create_data_file
+   public :: open_data_file
+   public :: open_append_data_file
    public :: currentType
    public :: getMediaIndex
    public :: get_media_from_coord_and_h_neighbours
@@ -54,6 +62,22 @@ module outputUtils_m
    end interface get_coordinates_extension
 
 contains
+
+   ! The HDF5 writer cannot append to an existing file, so a resumed run would silently destroy the frames
+   ! written before it. They are moved aside together with their XDMF document, which refers to them by name.
+   subroutine keep_previous_run_files(path, base_name)
+      character(len=*), intent(in) :: path, base_name
+      character(len=BUFSIZE) :: aside_folder, file_names(2)
+      integer :: error
+
+      file_names(1) = trim(base_name)//'.h5'
+      file_names(2) = trim(base_name)//'.xdmf'
+      call set_aside_previous_files(path, file_names, aside_folder, error)
+      if (error /= 0) call log_msg(LOG_FATAL, 'OUTPUT', 'Unable to keep the HDF5 files of the previous run')
+      if (len_trim(aside_folder) > 0) call log_msg(LOG_WARN, 'OUTPUT', &
+         'Resumed run: HDF5 frames of the previous run kept in '//trim(aside_folder))
+   end subroutine keep_previous_run_files
+
    function new_cell_coordinate(x, y, z) result(cell)
       integer(kind=SINGLE), intent(in) :: x, y, z
       type(cell_coordinate_t) :: cell
@@ -123,7 +147,6 @@ contains
       write (charj, '(i7)') coordinates%y
       write (chark, '(i7)') coordinates%z
 
-#if CompileWithMPI
       if (mpidir == 3) then
          ext = trim(adjustl(chari))//'_'//trim(adjustl(charj))//'_'//trim(adjustl(chark))
       else if (mpidir == 2) then
@@ -131,11 +154,8 @@ contains
       else if (mpidir == 1) then
          ext = trim(adjustl(chark))//'_'//trim(adjustl(chari))//'_'//trim(adjustl(charj))
       else
-         call stoponerror(0, 0, 'Buggy error in mpidir. ')
+         call log_msg(LOG_FATAL, 'OUTPUT', 'Buggy error in mpidir. ')
       end if
-#else
-      ext = trim(adjustl(chari))//'_'//trim(adjustl(charj))//'_'//trim(adjustl(chark))
-#endif
 
       return
    end function get_probe_coords_extension
@@ -154,7 +174,6 @@ contains
       write (charj2, '(i7)') upperCoordinates%y
       write (chark2, '(i7)') upperCoordinates%z
 
-#if CompileWithMPI
       if (mpidir == 3) then
          ext = trim(adjustl(chari))//'_'//trim(adjustl(charj))//'_'//trim(adjustl(chark))//'__'// &
                trim(adjustl(chari2))//'_'//trim(adjustl(charj2))//'_'//trim(adjustl(chark2))
@@ -165,12 +184,8 @@ contains
          ext = trim(adjustl(chark))//'_'//trim(adjustl(chari))//'_'//trim(adjustl(charj))//'__'// &
                trim(adjustl(chark2))//'_'//trim(adjustl(chari2))//'_'//trim(adjustl(charj2))
       else
-         call stoponerror(0, 0, 'Buggy error in mpidir. ')
+         call log_msg(LOG_FATAL, 'OUTPUT', 'Buggy error in mpidir. ')
       end if
-#else
-      ext = trim(adjustl(chari))//'_'//trim(adjustl(charj))//'_'//trim(adjustl(chark))//'__'// &
-            trim(adjustl(chari2))//'_'//trim(adjustl(charj2))//'_'//trim(adjustl(chark2))
-#endif
 
       return
    end function get_probe_bounds_coords_extension
@@ -179,11 +194,7 @@ contains
       integer(kind=SINGLE), intent(in)  ::  field, mpidir
       character(len=BUFSIZE)  ::  prefixExtension
 
-#if CompileWithMPI
       prefixExtension = get_rotated_prefix(field, mpidir)
-#else
-      prefixExtension = prefix(field)
-#endif
    end function get_prefix_extension
 
    function get_rotated_prefix(field, mpidir) result(prefixExtension)
@@ -265,7 +276,7 @@ contains
          case default; prefixExtension = prefix(field)
          end select
       else
-         call stoponerror(0, 0, "Buggy error in mpidir.")
+         call log_msg(LOG_FATAL, 'OUTPUT', "Buggy error in mpidir.")
       end if
       return
    end function get_rotated_prefix
@@ -409,7 +420,7 @@ contains
       case (IHX); getBlockCurrentDirection = ICURX
       case (IHY); getBlockCurrentDirection = ICURY
       case (IHZ); getBlockCurrentDirection = ICURZ
-      case default; call StopOnError(0, 0, 'field is not H field')
+      case default; call log_msg(LOG_FATAL, 'OUTPUT', 'field is not H field')
       end select
    end function
 
@@ -623,7 +634,7 @@ contains
       case (IHX); currentType = IBLOQUEJX
       case (IHY); currentType = IBLOQUEJY
       case (IHZ); currentType = IBLOQUEJZ
-      case default; call StopOnError(0, 0, 'field is not a E or H field')
+      case default; call log_msg(LOG_FATAL, 'OUTPUT', 'field is not a E or H field')
       end select
    end function
 
@@ -643,7 +654,7 @@ contains
       case (IHYC); get_volumetric_classification_field = IHY
       case (IHZC); get_volumetric_classification_field = IHZ
       case default
-         call StopOnError(0, 0, 'Unsupported volumetric classification component')
+         call log_msg(LOG_FATAL, 'OUTPUT', 'Unsupported volumetric classification component')
       end select
    end function get_volumetric_classification_field
 
@@ -825,23 +836,130 @@ contains
    end function get_delta
 
    subroutine create_data_file(filePathReference, probePathReference, domainTypeReference, fileExtension, header)
-      use directoryUtils_m
       character(len=*), intent(out) :: filePathReference
       character(len=*), intent(in) :: probePathReference
       character(len=*), intent(in) :: domainTypeReference
       character(len=*), intent(in) :: fileExtension
       character(len=*), intent(in), optional :: header
 
-      character(len=1) :: sep = '_'
-      integer :: err, unit
+      integer :: unit
 
-      filePathReference = trim(probePathReference)//sep//trim(domainTypeReference)//fileExtension
-      call create_file_with_path(filePathReference, err)
-      if (err /= 0 .or. .not. present(header)) return
-      open (newunit=unit, file=filePathReference, status='old', action='write', position='append', iostat=err)
-      if (err /= 0) return
-      write (unit, '(A)', iostat=err) trim(header)
-      close (unit)
+      call open_data_file(filePathReference, probePathReference, domainTypeReference, fileExtension, &
+                          header, unit)
+      if (unit /= 0) close (unit)
    end subroutine
+
+   subroutine set_resume_trim_time(last_time)
+      real(kind=RKIND_TIME), intent(in) :: last_time
+
+      resume_trim_time = last_time
+   end subroutine set_resume_trim_time
+
+   ! A run that died after its last checkpoint left rows beyond it, which the resumed run writes again.
+   ! Rows are dropped when their time is later than last_time; the header and unreadable lines are kept.
+   subroutine discard_samples_after(path, last_time)
+      character(len=*), intent(in) :: path
+      real(kind=RKIND_TIME), intent(in) :: last_time
+      character(len=65536) :: line
+      character(len=BUFSIZE) :: scratch
+      real(kind=RKIND_TIME) :: sampleTime
+      integer :: inUnit, outUnit, ios
+      logical :: dropped, complete
+
+      scratch = trim(path)//'.resume'
+      open (newunit=inUnit, file=trim(path), status='old', action='read', iostat=ios)
+      if (ios /= 0) return
+      open (newunit=outUnit, file=trim(scratch), status='replace', action='write', iostat=ios)
+      if (ios /= 0) then
+         close (inUnit)
+         return
+      end if
+      dropped = .false.
+      complete = .true.
+      do
+         read (inUnit, '(a)', iostat=ios) line
+         if (ios /= 0) exit
+         if (len_trim(line) == len(line)) then ! longer than the buffer: leave the file as it was
+            complete = .false.
+            exit
+         end if
+         read (line, *, iostat=ios) sampleTime
+         if (ios == 0) then
+            if (sampleTime > last_time + 1.0e-9_RKIND_TIME*abs(last_time)) then
+               dropped = .true.
+               cycle
+            end if
+         end if
+         write (outUnit, '(a)') trim(line)
+      end do
+      close (inUnit)
+      close (outUnit)
+      if (dropped .and. complete) then
+         call atomic_replace_file(scratch, path, ios)
+         if (ios /= 0) call log_msg(LOG_WARN, 'OUTPUT', 'Unable to discard the rows after the checkpoint in '//trim(path))
+      else
+         call delete_file(scratch, ios)
+      end if
+   end subroutine discard_samples_after
+
+   ! Opens a text probe file and leaves it open. A fresh run truncates the file and writes
+   ! its header; a resumed run appends to an existing file without duplicating the header.
+   ! Keeping this unit open avoids reopening probe files on every output flush.
+   subroutine open_data_file(filePathReference, probePathReference, domainTypeReference, fileExtension, &
+                             header, unit, append)
+      character(len=*), intent(out) :: filePathReference
+      character(len=*), intent(in) :: probePathReference
+      character(len=*), intent(in) :: domainTypeReference
+      character(len=*), intent(in) :: fileExtension
+      character(len=*), intent(in), optional :: header
+      integer, intent(out) :: unit
+      logical, intent(in), optional :: append
+
+      character(len=1), parameter :: SEP = '_'
+      logical :: appendExisting
+      integer :: err, fileSize
+      logical :: exists
+
+      unit = 0
+      filePathReference = trim(probePathReference)//SEP//trim(domainTypeReference)//fileExtension
+      appendExisting = .false.
+      if (present(append)) then
+         inquire (file=trim(filePathReference), exist=exists, size=fileSize)
+         appendExisting = append .and. exists .and. fileSize > 0
+         if (appendExisting .and. resume_trim_time >= 0.0_RKIND_TIME .and. trim(domainTypeReference) == TIMEEXTENSION) &
+            call discard_samples_after(filePathReference, resume_trim_time)
+      end if
+
+      if (.not. appendExisting) then
+         call create_file_with_path(filePathReference, err)
+         if (err /= 0) return
+      end if
+
+      open (newunit=unit, file=trim(filePathReference), status='old', action='write', position='append', iostat=err)
+      if (err /= 0) then
+         unit = 0
+         return
+      end if
+
+      if (.not. appendExisting .and. present(header)) then
+         write (unit, '(A)', iostat=err) trim(header)
+         if (err /= 0) then
+            close (unit)
+            unit = 0
+            return
+         end if
+         flush (unit)
+      end if
+   end subroutine
+
+   subroutine open_append_data_file(unit, filePath, iostat)
+      integer, intent(out) :: unit
+      character(len=*), intent(in) :: filePath
+      integer, intent(out) :: iostat
+
+      unit = 0
+      open (newunit=unit, file=trim(filePath), status='old', action='write', position='append', iostat=iostat)
+      if (iostat /= 0) unit = 0
+   end subroutine open_append_data_file
 
 end module outputUtils_m

@@ -18,6 +18,9 @@ module Solver_m
    use logUtils_m
    use FDETYPES_m
    use Report_m
+   use progress_m
+   use memoryBudget_m, only: estimate_solver_memory, check_memory_budget, memory_estimate_t
+   use parallelInfo_m, only: parallel_info_t, collect_parallel_info, report_parallel_info
    use ilumina_m
    use output_m
    use outputTypes_m
@@ -79,6 +82,7 @@ module Solver_m
 #ifdef CompileWithMTLN
    use mtln_types_m, only: mtln_t
    use Wire_bundles_mtln_m
+   use mtln_preprocess_m, only: estimate_mtln_memory
 #endif
 !!
 #ifdef CompileWithProfiling
@@ -105,6 +109,7 @@ module Solver_m
       type(EpsMuTimeScale_input_parameters_t) :: EpsMuTimeScale_input_parameters
 
       logical :: parar, everflushed = .false., still_planewave_time
+      logical :: anyObservation = .false. ! true if any rank has observations
 #ifdef CompileWithMTLN
       logical :: mtlnObservationInitialized = .false.
 #endif
@@ -178,8 +183,9 @@ module Solver_m
    function solver_ctor(sgg,media,tag_numbers,SINPML_Fullsize,fullsize,finishedwithsuccess,Eps0,Mu0,tagtype, &
                         input, maxSourceValue, time_desdelanzamiento) result(res)
       type(SGGFDTDINFO_t), intent(in) :: sgg
-      type(taglist_t), intent(in) :: tag_numbers
-      type(media_matrices_t), intent(in) :: media
+      ! media and tag_numbers are moved into the solver (left unallocated): copying them doubles the per-cell RAM
+      type(taglist_t), intent(inout) :: tag_numbers
+      type(media_matrices_t), intent(inout) :: media
       type(limit_t), dimension(1:6), intent(in) :: SINPML_fullsize,fullsize
       logical, intent(in) :: finishedwithsuccess
       real(kind=RKIND), intent(in) :: eps0,mu0
@@ -191,8 +197,20 @@ module Solver_m
 
       call res%init_control(input,maxSourceValue, time_desdelanzamiento)
       res%sgg = sgg
-      res%media = media
-      res%tag_numbers = tag_numbers 
+      call move_alloc(media%sggMiNo, res%media%sggMiNo)
+      call move_alloc(media%sggMiEx, res%media%sggMiEx)
+      call move_alloc(media%sggMiEy, res%media%sggMiEy)
+      call move_alloc(media%sggMiEz, res%media%sggMiEz)
+      call move_alloc(media%sggMiHx, res%media%sggMiHx)
+      call move_alloc(media%sggMiHy, res%media%sggMiHy)
+      call move_alloc(media%sggMiHz, res%media%sggMiHz)
+      call move_alloc(media%sggMtag, res%media%sggMtag)
+      call move_alloc(tag_numbers%edge%x, res%tag_numbers%edge%x)
+      call move_alloc(tag_numbers%edge%y, res%tag_numbers%edge%y)
+      call move_alloc(tag_numbers%edge%z, res%tag_numbers%edge%z)
+      call move_alloc(tag_numbers%face%x, res%tag_numbers%face%x)
+      call move_alloc(tag_numbers%face%y, res%tag_numbers%face%y)
+      call move_alloc(tag_numbers%face%z, res%tag_numbers%face%z)
       res%sinPML_fullsize = SINPML_fullsize
       res%fullsize = fullsize
       res%eps0 = eps0
@@ -307,7 +325,13 @@ module Solver_m
       type(mtln_t) :: mtln_parsed
       character(len=*), intent(in) :: nInputRoot
       integer(kind=4), intent(in) :: layoutnumber
+      integer(kind=8) :: wireBytes
+      type(parallel_info_t) :: parallelInfo
 
+      call collect_parallel_info(parallelInfo)
+      call report_parallel_info(parallelInfo, layoutnumber)
+      call estimate_mtln_memory(mtln_parsed, bytes=wireBytes)
+      call check_memory_budget(wireBytes, 'before MTLN simulation')
       call initializeMTLNProblem(mtln_parsed, nInputRoot)
       call runMTLNProblem()
       call reportSimulationEnd(layoutnumber)
@@ -451,9 +475,14 @@ module Solver_m
       
       character(len=bufsize) :: dubuf
       logical :: attinformado = .false.
+      integer(kind=4) :: counts(0:MTLN_PROBE_ID)
+      integer :: smallFlushSteps, regularFlushSteps
+      type(memory_estimate_t) :: memoryEstimate
+      type(parallel_info_t) :: parallelInfo
+      integer(kind=8) :: hdf5Bytes
 
 ! #ifdef compileWithMPI
-      integer(kind=4) :: dummyMin,dummyMax, ierr
+      integer(kind=4) :: dummyMin,dummyMax, ierr, resumeIostat
       real(kind=rkind) :: rdummy
 ! #endif
       this%control%fatalerror=.false.
@@ -470,9 +499,9 @@ module Solver_m
       J=this%sgg%Alloc(IEX)%YI
       K=this%sgg%Alloc(IEX)%ZI
       do field=IEY,6
-         if (this%sgg%Alloc(field)%XI /= I) call stoponerror(this%control%layoutnumber,this%control%num_procs,'OFFSETS IN INITIAL COORD NOT ALLOWED')
-         if (this%sgg%Alloc(field)%YI /= J) call stoponerror(this%control%layoutnumber,this%control%num_procs,'OFFSETS IN INITIAL COORD NOT ALLOWED')
-         if (this%sgg%Alloc(field)%ZI /= K) call stoponerror(this%control%layoutnumber,this%control%num_procs,'OFFSETS IN INITIAL COORD NOT ALLOWED')
+         if (this%sgg%Alloc(field)%XI /= I) call log_msg(LOG_FATAL, 'SOLVER', 'OFFSETS IN INITIAL COORD NOT ALLOWED')
+         if (this%sgg%Alloc(field)%YI /= J) call log_msg(LOG_FATAL, 'SOLVER', 'OFFSETS IN INITIAL COORD NOT ALLOWED')
+         if (this%sgg%Alloc(field)%ZI /= K) call log_msg(LOG_FATAL, 'SOLVER', 'OFFSETS IN INITIAL COORD NOT ALLOWED')
       end do
 
       write(whoami,'(a,i5,a,i5,a)') '(',this%control%layoutnumber+1,'/',this%control%num_procs,') '
@@ -482,6 +511,8 @@ module Solver_m
       layoutcharID = trim(adjustl(this%control%nInputRoot))//'_'//trim(adjustl(chari))
       call findbounds(this%bounds)
 
+      call estimate_solver_memory(this%sgg, this%media, this%tag_numbers, .false., memoryEstimate)
+      call check_memory_budget(memoryEstimate%totalBytes, 'before field allocation')
       call this%init_distances()
       Idxe => this%Idxe; Idye => this%Idye; Idze => this%Idze; Idxh => this%Idxh; Idyh => this%Idyh; Idzh => this%Idzh; dxe => this%dxe; dye => this%dye; dze => this%dze; dxh => this%dxh; dyh => this%dyh; dzh => this%dzh
 !!!changed here to allow scaling on 211118 due to resuming problems: must read eps0, mu0 before doing numbers
@@ -509,11 +540,13 @@ module Solver_m
          write(dubuf,*) 'Init processing resuming data'
          call print11(this%control%layoutnumber,dubuf)
          if (this%control%resume_fromold) then
-            open (14,file=trim(adjustl(this%control%nresumeable2))//'.old',form='unformatted')
+            open (14,file=trim(adjustl(this%control%nresumeable2))//'.old',form='unformatted',iostat=resumeIostat)
          else
-            open (14,file=trim(adjustl(this%control%nresumeable2)),form='unformatted')
+            open (14,file=trim(adjustl(this%control%nresumeable2)),form='unformatted',iostat=resumeIostat)
          end if
-         call ReadFields(this%sgg%alloc,this%lastexecutedtimestep,this%lastexecutedtime,ultimodt,this%eps0,this%mu0,Ex,Ey,Ez,Hx,Hy,Hz)
+         !fatal here aborts every rank; a rank left out of the MPI calls below would hang the others
+         if (resumeIostat /= 0) call log_msg(LOG_FATAL, 'RESUMING', 'Cannot open restart fields: '//trim(adjustl(this%control%nresumeable2)))
+         call ReadFields(this%sgg%alloc,this%lastexecutedtimestep,this%lastexecutedtime,ultimodt,this%eps0,this%mu0,this%control%num_procs,Ex,Ey,Ez,Hx,Hy,Hz)
          this%sgg%dt=ultimodt !to allow scaling
       !!!!!!!!!!!!No need to re-synchronize but I do it !!!!!!!!!!!!!!!!!!!!!!!!!!
 #ifdef CompileWithMPI
@@ -532,7 +565,7 @@ module Solver_m
             if (this%control%resume_fromold) then
                close (14)
                write(dubuf,*) 'Incoherence between MPI saved steps for resuming.', dummyMin,dummyMax,this%lastexecutedtimesteP
-               call stoponerror (this%control%layoutnumber,this%control%num_procs,BUFF,.true.) !so that it returns
+               call log_msg(LOG_FATAL, 'SOLVER', BUFF) !so that it returns
                call this%destroy_and_deallocate()
                return
             else
@@ -540,14 +573,15 @@ module Solver_m
                call print11(this%control%layoutnumber,dubuf)
                this%control%resume_fromold=.true.
                close (14)
-               open (14,file=trim(adjustl(this%control%nresumeable2))//'.old',form='unformatted')
-               call ReadFields(this%sgg%alloc,this%lastexecutedtimestep,this%lastexecutedtime,ultimodt,this%eps0,this%mu0,Ex,Ey,Ez,Hx,Hy,Hz)
+               open (14,file=trim(adjustl(this%control%nresumeable2))//'.old',form='unformatted',iostat=resumeIostat)
+               if (resumeIostat /= 0) call log_msg(LOG_FATAL, 'RESUMING', 'Cannot open restart fields: '//trim(adjustl(this%control%nresumeable2))//'.old')
+               call ReadFields(this%sgg%alloc,this%lastexecutedtimestep,this%lastexecutedtime,ultimodt,this%eps0,this%mu0,this%control%num_procs,Ex,Ey,Ez,Hx,Hy,Hz)
                this%sgg%dt=ultimodt !to allow scaling
                call MPI_AllReduce(this%lastexecutedtimestep, dummyMin, 1_4, MPI_INTEGER, MPI_MIN, SUBCOMM_MPI, ierr)
                call MPI_AllReduce(this%lastexecutedtimestep, dummyMax, 1_4, MPI_INTEGER, MPI_MAX, SUBCOMM_MPI, ierr)
                if ((dummyMax /= this%lastexecutedtimestep).or.(dummyMin /= this%lastexecutedtimestep)) then
                   write(DUbuf,*) 'NO success. fields.old MPI are also incoherent for resuming.', dummyMin,dummyMax,this%lastexecutedtimestep
-                  call stoponerror (this%control%layoutnumber,this%control%num_procs,DUBUF,.true.) !so that it returns
+                  call log_msg(LOG_FATAL, 'SOLVER', DUBUF) !so that it returns
                   call this%destroy_and_deallocate()
                   return
                else
@@ -559,19 +593,20 @@ module Solver_m
             close (14)
 
             write(dubuf,*) 'Incoherence between MPI saved steps for resuming.',dummyMin,dummyMax,this%lastexecutedtimestep
-            call stoponerror (this%control%layoutnumber,this%control%num_procs,dubuf,.true.) !so that it returns
+            call log_msg(LOG_FATAL, 'SOLVER', dubuf) !so that it returns
             call this%destroy_and_deallocate()
             return
 #endif
          end if
 #endif
          this%initialtimestep=this%lastexecutedtimestep+1
+         this%control%resume_time = this%lastexecutedtime
          write(dubuf,*) '[OK] processing resuming data. Last executed time step ',this%lastexecutedtimestep
          call print11(this%control%layoutnumber,dubuf)
       end if
 
       if (this%initialtimestep>this%control%finaltimestep) then
-          call stoponerror (this%control%layoutnumber,this%control%num_procs,'Initial time step greater than final one',.true.) !so that it returns
+          call log_msg(LOG_FATAL, 'SOLVER', 'Initial time step greater than final one') !so that it returns
           call this%destroy_and_deallocate()
           return
       end if
@@ -631,7 +666,10 @@ module Solver_m
 #ifdef CompileWithMPI
       call initializeMPI()
 #endif
-      
+
+      call collect_parallel_info(parallelInfo)
+      call report_parallel_info(parallelInfo, this%control%layoutnumber)
+
 #ifdef CompileWithMPI
       call MPI_Barrier(SUBCOMM_MPI,ierr)
 #endif
@@ -643,14 +681,24 @@ module Solver_m
       this%n_info = 5 + this%initialtimestep
 
       write(dubuf,*) 'Init Timing...';  call print11(this%control%layoutnumber,dubuf)
-      call InitTiming(this%sgg, this%control, this%control%time_desdelanzamiento, this%initialtimestep, this%control%maxSourceValue)
+      ! Collective on all ranks: thereAre%Observation is rank-local.
+      call report_outputs_memory(this%control%layoutnumber, counts)
+      this%anyObservation = this%thereAre%Observation
+#ifdef CompileWithMPI
+      call MPI_AllReduce(this%thereAre%Observation, this%anyObservation, 1_4, MPI_LOGICAL, MPI_LOR, SUBCOMM_MPI, ierr)
+#endif
+      call flush_cadence_from_counts(counts, smallFlushSteps, regularFlushSteps)
+      call InitTiming(this%sgg, this%control, this%initialtimestep, this%anyObservation, smallFlushSteps, regularFlushSteps)
+
+      call estimate_hdf5_workspace_bytes(this%sgg, this%control, hdf5Bytes)
+      call check_memory_budget(hdf5Bytes, 'before time stepping')
 
 
       call CLOSEWARNINGFILE(this%control%layoutnumber,this%control%num_procs,this%control%fatalerror,.false.,this%control%simu_devia) !here the stochastic is already split and there are two this%control%layoutnumber=0
 
       if (this%control%fatalerror) then
          dubuf='FATAL ERRORS. Revise *Warnings.txt file. ABORTING...'
-         call stoponerror(this%control%layoutnumber,this%control%num_procs,dubuf,.true.) !so that it returns
+         call log_msg(LOG_FATAL, 'SOLVER', dubuf) !so that it returns
          call this%destroy_and_deallocate()
          return
       end if
@@ -981,7 +1029,7 @@ contains
                   !!
                   write(buff,'(a,2e10.2e3)') ' Composites stabilization att. factor=',this%control%attfactorc,this%sgg%Med(i)%SigmaM
 
-                  call WarnErrReport(buff)
+                  call log_msg(LOG_INFO, 'SOLVER', buff)
                   !!
                   fmax=1.0_RKIND / (10.0_RKIND * this%sgg%dt)
                   skin_depth=1.0_RKIND / (Sqrt(2.0_RKIND)*fmax*Pi*(epr*this%eps0**2*(4*mur*this%mu0**2.0_RKIND + this%sgg%Med(i)%Sigmam**2/(fmax**2*Pi**2.0_RKIND )))**0.25_RKIND * &
@@ -990,14 +1038,14 @@ contains
                   -(0.0001295712360834271997*AIMAG(fmax*Sqrt((epr*((0,-2.825225e7) + &
                   8.8757061047382236e6*mur + this%control%attfactorc*((0,2.825225e7) + 8.8757061047382236e6*mur)))/ &
                   (1.124121310242e12 + 1.124121310242e12*this%control%attfactorc))*min(deltaespmax,skin_depth)))
-                  if (this%control%layoutnumber == 0) call WarnErrReport(buff)
+                  if (this%control%layoutnumber == 0) call log_msg(LOG_INFO, 'SOLVER', buff)
                   if (fmax > 3e9) then
                      fmax=3e9
                      write(buff,'(a,e9.2e2,a,e10.2e3)') '             At f=',fmax,',Max Att(dB)=', &
                      -(0.0001295712360834271997*AIMAG(fmax*Sqrt((epr*((0,-2.825225e7) + &
                      8.8757061047382236e6*mur + this%control%attfactorc*((0,2.825225e7) + 8.8757061047382236e6*mur)))/ &
                      (1.124121310242e12 + 1.124121310242e12*this%control%attfactorc))*min(deltaespmax,skin_depth)))
-                     if (this%control%layoutnumber == 0) call WarnErrReport(buff)
+                     if (this%control%layoutnumber == 0) call log_msg(LOG_INFO, 'SOLVER', buff)
                   end if
                   att=.true.
                end if
@@ -1016,7 +1064,7 @@ contains
                   this%sgg%Med(i)%Sigma =(-2.0_RKIND * (-1.0_RKIND + this%control%attfactorw)*this%eps0)/((1 + this%control%attfactorw)*this%sgg%dt)
                   if (.not.att) then
                      write(buff,'(a,2e10.2e3)') ' WIREs stabilization att. factors=',this%control%attfactorw,this%sgg%Med(i)%Sigma
-                     if (this%control%layoutnumber == 0) call WarnErrReport(buff)
+                     if (this%control%layoutnumber == 0) call log_msg(LOG_INFO, 'SOLVER', buff)
                      att=.true.
                   end if
                end if
@@ -1039,35 +1087,36 @@ contains
          character(len=BUFSIZE) :: buff   
          if ((this%control%layoutnumber == 0).and.this%control%verbose) then
             write(buff,'(a,3e9.2e2)') 'CPML  alpha, alphaorder, kappa factors= ', this%control%alphamaxpar,this%control%alphaOrden,this%control%kappamaxpar
-            call WarnErrReport(buff)
+            call log_msg(LOG_INFO, 'SOLVER', buff)
             if (this%control%extraMedium%exists) then
                write(buff,'(a,i5,e9.2e2)') 'CPML correction size,factor to scale sigmamax = ', &
                this%control%extraMedium%pml_size,this%control%extraMedium%sigma
-               call WarnErrReport(buff)
+               call log_msg(LOG_INFO, 'SOLVER', buff)
             end if
             write(buff,*) 'saveall=',this%control%saveall,', flushsecondsFields=',this%control%flushsecondsFields,', flushsecondsData=',this%control%flushsecondsData,', maxCPUtime=',this%control%maxCPUtime,', singlefilewrite=',this%control%singlefilewrite
-            call WarnErrReport(buff)
+            call log_msg(LOG_INFO, 'SOLVER', buff)
             write(buff,*) 'TAPARRABOS=',this%control%TAPARRABOS,', wiresflavor=',trim(adjustl(this%control%wiresflavor)),', mindistwires=',this%control%mindistwires,', wirecrank=',this%control%wirecrank , 'makeholes=',this%control%makeholes
-            call WarnErrReport(buff)
+            call log_msg(LOG_INFO, 'SOLVER', buff)
             write(buff,*) 'connectendings=',this%control%connectendings,', isolategroupgroups=',this%control%isolategroupgroups
-            call WarnErrReport(buff)
+            call log_msg(LOG_INFO, 'SOLVER', buff)
             write(buff,*) 'wirethickness ', this%control%wirethickness, 'stableradholland=',this%control%stableradholland,'mtlnberenger=',this%control%mtlnberenger,' inductance_model=',trim(adjustl(this%control%inductance_model)), &
                         ', inductance_order=',this%control%inductance_order,', groundwires=',this%control%groundwires,' ,fieldtotl=',this%control%fieldtotl,' noSlantedcrecepelo =',this%control%noSlantedcrecepelo 
-            call WarnErrReport(buff)
+            call log_msg(LOG_INFO, 'SOLVER', buff)
             write(buff,*) 'sgbc=',this%control%sgbc,', mibc=',this%control%mibc,', attfactorc=',this%control%attfactorc,', attfactorw=',this%control%attfactorw
-            call WarnErrReport(buff)
+            call log_msg(LOG_INFO, 'SOLVER', buff)
             write(buff,*) 'NOcompomur=',this%control%NOcompomur,', ADE=',this%control%ADE,', conformalskin=',this%control%conformalskin,', sgbcFreq=',this%control%sgbcFreq,', sgbcresol=',this%control%sgbcresol,', sgbccrank=',this%control%sgbccrank,', sgbcDepth=',this%control%sgbcdepth
-            call WarnErrReport(buff)
+            call log_msg(LOG_INFO, 'SOLVER', buff)
             write(buff,*) 'mur_second=',this%control%mur_second,', murafterpml=',this%control%murafterpml,', facesNF2FF%tr=',this%control%facesNF2FF%tr,', facesNF2FF%fr=',this%control%facesNF2FF%fr,', facesNF2FF%iz=',this%control%facesNF2FF%iz
-            call WarnErrReport(buff)
+            call log_msg(LOG_INFO, 'SOLVER', buff)
             write(buff,*) 'facesNF2FF%de=',this%control%facesNF2FF%de,', facesNF2FF%ab=',this%control%facesNF2FF%ab,', facesNF2FF%ar=',this%control%facesNF2FF%ar,', NF2FFDecim=',this%control%NF2FFDecim
-            call WarnErrReport(buff)
+            call log_msg(LOG_INFO, 'SOLVER', buff)
          end if
       end subroutine
 
       subroutine initializeBorders()
          character(len=BUFSIZE) :: dubuf
          logical :: l_auxinput, l_auxoutput
+         integer(kind=8) :: cpmlBytes
 #ifdef CompileWithMPI
          integer(kind=4) :: ierr
 #endif
@@ -1089,6 +1138,8 @@ contains
          call MPI_Barrier(SUBCOMM_MPI,ierr)
 #endif
          write(dubuf,*) 'Init CPML Borders...';  call print11(this%control%layoutnumber,dubuf)
+         call estimate_cpml_memory(this%sgg, this%sinPML_fullsize, cpmlBytes)
+         call check_memory_budget(cpmlBytes, 'before CPML initialization')
          call InitCPMLBorders     (this%sgg,this%sinPML_fullsize,this%thereAre%PMLBorders,this%control, &
                                  dxe,dye,dze,dxh,dyh,dzh,Idxe,Idye,Idze,Idxh,Idyh,Idzh,this%eps0,this%mu0)
 
@@ -1166,6 +1217,7 @@ contains
          real(kind=RKIND_TIME) :: dtcritico, newdtcritico
          character(len=BUFSIZE) :: dubuf, buff
          logical :: l_auxinput, l_auxoutput
+         integer(kind=8) :: wireBytes
 #ifdef CompileWithMPI
          integer(kind=4) :: ierr
 #endif
@@ -1175,6 +1227,8 @@ contains
             call MPI_Barrier(SUBCOMM_MPI,ierr)
 #endif
             write(dubuf,*) 'Init MTLN Wires...';  call print11(this%control%layoutnumber,dubuf)
+            call estimate_mtln_memory(this%mtln_parsed, this%sgg%alloc, wireBytes)
+            call check_memory_budget(wireBytes, 'before MTLN wire initialization')
             call InitWires_mtln(this%sgg,Ex,Ey,Ez,&
                                 this%media%sggMiEx,this%media%sggMiEy,this%media%sggMiEz,&
                                 this%media%sggMiHx,this%media%sggMiHy,this%media%sggMiHz,&
@@ -1186,6 +1240,8 @@ contains
             call MPI_Barrier(SUBCOMM_MPI,ierr)
 #endif
             write(dubuf,*) 'Init Holland Wires...';  call print11(this%control%layoutnumber,dubuf)
+            call estimate_holland_wires_memory(this%sgg, wireBytes)
+            call check_memory_budget(wireBytes, 'before Holland wire initialization')
             call InitWires(this%sgg,this%media%sggMiNo,this%media%sggMiEx,this%media%sggMiEy,this%media%sggMiEz,this%media%sggMiHx,this%media%sggMiHy,this%media%sggMiHz, & 
                            this%thereAre%Wires, Ex,Ey,Ez,Hx,Hy,Hz,Idxe,Idye,Idze,Idxh,Idyh,Idzh, &
                            this%g%g2,this%sinPML_fullsize, this%fullsize,dtcritico,this%eps0,this%mu0,this%control)
@@ -1275,19 +1331,19 @@ contains
          dtcritico=newdtcritico
 #endif
          if (this%sgg%dt <= dtcritico) then
-            write(buff,'(a,e10.2e3)')  'WIR_INFO: deltat for stability OK: ',dtcritico
-            if ((this%control%layoutnumber==0).and.this%control%verbose) call WarnErrReport(buff)
+            write(buff,'(a,e10.2e3)')  'deltat for stability OK: ',dtcritico
+            if ((this%control%layoutnumber==0).and.this%control%verbose) call log_msg(LOG_INFO, 'SOLVER', buff)
          else
             if (.not.(this%control%resume.and.this%control%permitscaling)) then !do not abort, only warn if permittivity scaling
 #ifdef CompileWithMTLN
-               write(buff,'(a,e10.2e3)')  'WIR_ERROR: Possibly UNSTABLE dt, make dt < ',dtcritico
+               write(buff,'(a,e10.2e3)')  'Possibly UNSTABLE dt, make dt < ',dtcritico
 #else
-               write(buff,'(a,e10.2e3)')  'WIR_ERROR: Possibly UNSTABLE dt, decrease wire radius, number of parallel WIREs, use -stableradholland or make dt < ',dtcritico
+               write(buff,'(a,e10.2e3)')  'Possibly UNSTABLE dt, decrease wire radius, number of parallel WIREs, use -stableradholland or make dt < ',dtcritico
 #endif
-               if (this%control%layoutnumber==0) call WarnErrReport(buff,.true.)
+               if (this%control%layoutnumber==0) call log_msg(LOG_ERROR, 'SOLVER', buff)
             else
-               write(buff,'(a,e10.2e3)')  'WIR_WARNING: Resume and Pscaling with wires. Possibly UNSTABLE dt, decrease wire radius, number of parallel WIREs: dt is over ',dtcritico
-               if (this%control%layoutnumber==0) call WarnErrReport(buff,.false.)
+               write(buff,'(a,e10.2e3)')  'Resume and Pscaling with wires. Possibly UNSTABLE dt, decrease wire radius, number of parallel WIREs: dt is over ',dtcritico
+               if (this%control%layoutnumber==0) call log_msg(LOG_WARN, 'SOLVER', buff)
             end if
          end if
       !!!
@@ -1325,6 +1381,7 @@ contains
       subroutine initializeSGBC()
          character(len=BUFSIZE) :: dubuf
          logical :: l_auxinput, l_auxoutput
+         integer(kind=8) :: sgbcBytes
 #ifdef CompileWithMPI
          integer(kind=4) :: ierr
 #endif
@@ -1334,6 +1391,13 @@ contains
               call MPI_Barrier(SUBCOMM_MPI,ierr)
 #endif
                write(dubuf,*) 'Init Multi sgbc...';  call print11(this%control%layoutnumber,dubuf)
+#ifndef CompileWithStochastic
+               call estimate_sgbc_memory(this%sgg, this%media, .true., this%control%sgbccrank, &
+                                         this%control%sgbcFreq, this%control%sgbcresol, &
+                                         this%control%sgbcdepth, this%control%sgbcDispersive, &
+                                         this%eps0, this%mu0, sgbcBytes)
+               call check_memory_budget(sgbcBytes, 'before SGBC initialization')
+#endif
                call Initsgbcs(this%sgg,this%media,Ex,Ey,Ez,Hx,Hy,Hz,IDxe,IDye,IDze,IDxh,IDyh,IDzh, &
                               this%control%layoutnumber,this%control%num_procs, this%g, this%thereAre%sgbcs,this%control%resume, &
                               this%control%sgbccrank,this%control%sgbcFreq,this%control%sgbcresol,this%control%sgbcdepth,this%control%sgbcDispersive, &
@@ -1381,11 +1445,20 @@ contains
       end subroutine initializeMultiports
 
       subroutine initializeConformal()
+         integer(kind=8) :: conformalBytes
+         type(conformal_ownership_t) :: ownership
 #ifdef CompileWithMPI
          integer :: ierr
          call MPI_Barrier(SUBCOMM_MPI, ierr)
 #endif
-         call initializeConformalStates(this%sgg, this%conformal_fields, this%Ex, this%Ey, this%Ez, this%Hx, this%Hy, this%Hz, Idxe, Idye, Idze, this%control)
+         call estimate_conformal_memory(this%sgg, conformalBytes)
+         call check_memory_budget(conformalBytes, 'before conformal initialization')
+         ownership = buildConformalOwnership(this)
+         call initializeConformalStates(this%sgg, this%conformal_fields, this%Ex, this%Ey, this%Ez, this%Hx, this%Hy, this%Hz, Idxe, Idye, Idze, this%control, ownership)
+#ifdef CompileWithMPI
+         if (this%control%num_procs > 1) call initConformalHalo(this)
+#endif
+         ! call initializeConformalSurfaceStates(this)
       end subroutine initializeConformal
 
       subroutine initializeConformalElements()
@@ -1533,7 +1606,8 @@ contains
          write(dubuf,*) 'Init Observation...';  call print11(this%control%layoutnumber,dubuf)
          call init_outputs(this%sgg, this%media, this%sinPML_fullsize, this%tag_numbers, this%bounds, &
                            this%control, this%thereAre%Observation, this%thereAre%wires, &
-                           eps0_input=this%eps0, mu0_input=this%mu0)
+                           eps0_input=this%eps0, mu0_input=this%mu0, farFieldsExists=this%thereAre%FarFields)
+         if (this%control%resume) call load_outputs_dft_state(this%control%resume_time)
          l_auxinput=this%thereAre%Observation.or.this%thereAre%FarFields
          l_auxoutput=l_auxinput
 
@@ -1801,7 +1875,7 @@ contains
 
       type(fields_reference_t) :: fieldReference
 
-      logical :: call_timing, l_aux, flushFF
+      logical :: call_timing, flushFF
       integer :: i
       real(kind=rkind) :: pscale_alpha
       character(len=bufsize) :: dubuf
@@ -1847,51 +1921,52 @@ contains
       fieldReference%H%deltaz => this%dzh
 
       ciclo_temporal :  do while (this%n <= this%control%finaltimestep)
-      
+         call set_log_step(this%n)
          call this%step()
          call updateAndFlush()
 
+         ! n and n_info are identical on every rank (n_info is set through a global
+         ! reduction inside Timing), so no reduction or barrier is needed here.
          if(this%n >= this%n_info) then
              call_timing=.true.
          else
              call_timing=.false.
          end if
-#ifdef CompileWithMPI
-         l_aux=call_timing
-         call MPI_AllReduce(l_aux, call_timing, 1_4, MPI_LOGICAL, MPI_LOR, MPI_COMM_WORLD, ierr)
-         call MPI_Barrier(MPI_COMM_WORLD,ierr) !050619 included to address stochastic stopflushing problems
-#endif
          
-         if (call_timing) then
-            call Timing(this%sgg,this%bounds,this%n,this%n_info,this%control%layoutnumber,this%control%num_procs, this%control%maxCPUtime,this%control%flushsecondsFields,this%control%flushsecondsData,this%initialtimestep, &
-            this%control%finaltimestep,this%perform,this%parar,.FALSE., &
-            Ex,Ey,Ez,this%everflushed,this%control%nInputRoot,this%control%maxSourceValue,this%control%opcionestotales,this%control%simu_devia,this%control%dontwritevtk,this%control%permitscaling)
+          if (call_timing) then
+             call Timing(this%sgg, this%bounds, this%n, this%n_info, this%control%layoutnumber, &
+                         this%control%num_procs, this%control%maxCPUtime, this%control%flushsecondsFields, &
+                         this%control%flushsecondsData, this%initialtimestep, this%control%finaltimestep, &
+                         this%perform, this%parar, .false., Ex, Ey, Ez, this%everflushed, &
+                         this%control%nInputRoot, this%control%maxSourceValue, this%control%opcionestotales, &
+                         this%control%simu_devia, this%control%dontwritevtk, this%control%permitscaling)
 
-            if (.not.this%parar) then !!! if it is due to a stop it is handled at the end
-               if (this%perform%flushFIELDS) then
-                  call performFlushField()
-               end if
+             if (.not. this%parar) then
+                if (this%perform%flushFIELDS) then
+                   call performFlushField()
+                end if
 
-               if (this%perform%isFlush()) then
-                      !
-                      flushFF=this%perform%postprocess
-                      if (this%thereAre%FarFields.and.flushFF) then
-                          write(dubuf,'(a,i9)')  ' INIT OBSERVATION DATA FLUSHING and Near-to-Far field n= ',this%n
-                      else
-                          write(dubuf,'(a,i9)')  ' INIT OBSERVATION DATA FLUSHING n= ',this%n
-                      end if
-                      call printMessageWithSeparator(this%control%layoutnumber,dubuf)
-                      if (this%thereAre%Observation) call flush_outputs(this%sgg%time, this%n, this%control, fieldReference, this%bounds, flushFF)
-                 end if !of the if (this%performflushDATA.or....
-                  if (this%control%singlefilewrite.and.this%perform%unpackFlag) call singleUnpack()
-                  if ((this%control%singlefilewrite.and.this%perform%unpackFlag).or.this%perform%isFlush()) then
-                     write(dubuf,'(a,i9)')  ' Continuing simulation at n= ',this%n
-                     call printMessageWithSeparator(this%control%layoutnumber,dubuf)
-                  end if
+                if (this%perform%isFlush()) then
+                   flushFF=this%perform%postprocess
+                   if (this%thereAre%FarFields .and. flushFF) then
+                      write(dubuf, '(a, i9)') 'INIT OBSERVATION DATA FLUSHING and Near-to-Far field n= ', this%n
+                   else
+                      write(dubuf, '(a, i9)') 'INIT OBSERVATION DATA FLUSHING n= ', this%n
+                   end if
+                   if (this%control%layoutnumber == 0) call log_msg(LOG_INFO, 'SOLVER', dubuf)
+                   if (this%thereAre%Observation) then
+                      call flush_outputs(this%sgg%time, this%n, this%control, fieldReference, this%bounds, flushFF, .TRUE.)
+                   end if
+                end if
 
-                end if !!!of the if (.not.this%parar)
-             end if !!!of the if(n >= n_info
-!          !!!!!!!!all the previous must be together
+                if (this%control%singlefilewrite .and. this%perform%unpackFlag) call singleUnpack()
+                if ((this%control%singlefilewrite .and. this%perform%unpackFlag) .or. this%perform%isFlush()) then
+                   write(dubuf, '(a, i9)') 'Continuing simulation at n= ', this%n
+                   if (this%control%layoutnumber == 0) call log_msg(LOG_INFO, 'SOLVER', dubuf)
+                end if
+
+             end if
+          end if
               
          this%control%fatalerror=.false.
          if (this%parar) then
@@ -1921,14 +1996,9 @@ contains
 #endif
       end if
 #endif
-         !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-         !!!  Increase time step
-         !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-         ! write(*write(*,*) 'timestepping: ', n
          this%n=this%n+1 !increase iteration
       end do ciclo_temporal ! End of the time-stepping loop
-
-
+      call set_log_step(-1_4)
 contains
 
 #ifdef CompileWithMPI
@@ -1950,27 +2020,44 @@ contains
 #endif
 
       subroutine performFlushField()
-         write(dubuf,*)  SEPARADOR,trim(adjustl(this%control%nInputRoot)),SEPARADOR
-         call printMessage(this%control%layoutnumber,dubuf)
-         write(dubuf,*)  'INIT FLUSHING OF RESTARTING FIELDS n=',this%n
-         call printMessage(this%control%layoutnumber,dubuf)
+         integer(kind=8) :: clockStart, clockEnd, clockRate
+         real(kind=8) :: elapsedSeconds
+         ! Only the root rank reports: every rank runs the flush, but the console would repeat the banner
+         if (this%control%layoutnumber == 0) then
+            write(dubuf,*)  SEPARADOR,trim(adjustl(this%control%nInputRoot)),SEPARADOR
+            call printMessage(this%control%layoutnumber,dubuf)
+            write(dubuf,*)  'INIT FLUSHING OF RESTARTING FIELDS n=',this%n
+            call printMessage(this%control%layoutnumber,dubuf)
+         end if
+         call system_clock(clockStart, clockRate)
 
          call flush_and_save_resume(this%sgg, this%bounds, this%control%layoutnumber, this%control%num_procs, this%control%nInputRoot, this%control%nresumeable2, this%thereare, this%n,this%eps0,this%mu0, this%everflushed,  &
          Ex, Ey, Ez, Hx, Hy, Hz,this%control%wiresflavor,this%control%simu_devia,this%control%stochastic)
+         call save_outputs_dft_state(this%sgg%time(this%n))
 #ifdef CompileWithMPI
          call MPI_Barrier(SUBCOMM_MPI,ierr)
 #endif
-         write(dubuf,*) 'DONE FLUSHING OF RESTARTING FIELDS n=',this%n
-         call printMessageWithSeparator(this%control%layoutnumber, dubuf)
+         call system_clock(clockEnd)
+         if (this%control%layoutnumber == 0) then
+            elapsedSeconds = real(clockEnd - clockStart, kind=8) / real(clockRate, kind=8)
+            write(dubuf,'(a,i0,a,f0.3,a)') 'DONE FLUSHING OF RESTARTING FIELDS n=',this%n, ' (elapsed ', elapsedSeconds, ' s)'
+            call printMessageWithSeparator(this%control%layoutnumber, dubuf)
+         end if
 
       end subroutine performFlushField
 
       subroutine updateAndFlush()
-         integer(kind=4) :: mindum
-         if (this%thereAre%Observation) then
-            if (this%n > 0 .and. mod(this%n, OUTPUT_TIME_BUFFER_SIZE) == 0) then
-               call flush_outputs(this%sgg%time, this%n, this%control, fieldReference, this%bounds, .FALSE.)
+         if (this%n > 0 .and. mod(this%n, outputFlushSteps_g) == 0) then
+            if (this%thereAre%Observation) then
+               call flush_outputs(this%sgg%time, this%n, this%control, fieldReference, this%bounds, .FALSE., &
+                                  mod(this%n, SMALL_PROBE_BUFFER_SIZE) == 0)
             end if
+#ifdef CompileWithMPI
+            ! Without observations on any rank there is nothing to synchronize.
+            if (this%control%num_procs > 1 .and. this%anyObservation) call MPI_Barrier(SUBCOMM_MPI, ierr)
+#endif
+         end if
+         if (this%thereAre%Observation) then
             call update_outputs(this%control, this%sgg%time(this%n), this%n, fieldReference, this%sgg)
          end if
       end subroutine
@@ -2037,8 +2124,8 @@ contains
       call this%advanceNodalE()
 
 #ifdef CompileWithMPI
+      ! No global barrier: the halo exchange only involves neighbours and waits on its own requests.
       if (this%control%num_procs>1) then
-         call MPI_Barrier(SUBCOMM_MPI,ierr)
          call FlushMPI_E_Cray
       end if
 #endif
@@ -2074,9 +2161,10 @@ contains
       !I moved it here on 16/10/2012 because the farfield needs to have the correct magnetic fields
       !and I suspect the current Block too, going by the following comment
       !I include an initial flush before entering the loop so that resuming is correct
+      ! No global barrier: the halo exchange only involves neighbours and waits on its own requests.
       if (this%control%num_procs>1) then
-         call MPI_Barrier(SUBCOMM_MPI,ierr)
          call FlushMPI_H_Cray
+         call flushConformalHalo(this)
       end if
       if ((trim(adjustl(this%control%wiresflavor))=='holland') .or. &
             (trim(adjustl(this%control%wiresflavor))=='transition')) then
@@ -2494,117 +2582,149 @@ contains
       call advanceConformalEdgesE(this%conformal_fields, this%Idye, this%Idxe, this%media%sggMiEz, this%Ez, this%g, EDGE_Z)
    end subroutine
 
+   function buildConformalOwnership(this) result(ownership)
+      ! z planes of the conformal features advanced by this rank. Interior MPI cuts follow the
+      ! sweep of each field component; the outer ends of the domain keep the serial behaviour.
+      class(solver_t), intent(in) :: this
+      type(conformal_ownership_t) :: ownership
+      integer(kind=4), dimension(3), parameter :: edge_fields = [IEX, IEY, IEZ], face_fields = [IHX, IHY, IHZ]
+      integer :: d
+      if (this%control%num_procs <= 1) return
+      do d = 1, 3
+         if (this%control%layoutnumber > 0) then
+            ownership%edge_z(1, d) = this%sgg%Sweep(edge_fields(d))%ZI
+            ownership%face_z(1, d) = this%sgg%Sweep(face_fields(d))%ZI
+         end if
+         if (this%control%layoutnumber < this%control%num_procs - 1) then
+            ownership%edge_z(2, d) = this%sgg%Sweep(edge_fields(d))%ZE
+            ownership%face_z(2, d) = this%sgg%Sweep(face_fields(d))%ZE
+         end if
+      end do
+      if (this%control%layoutnumber > 0) ownership%ghost_below = this%sgg%Sweep(IHX)%ZI - 1
+      if (this%control%layoutnumber < this%control%num_procs - 1) ownership%ghost_above = this%sgg%Sweep(IHX)%ZE + 1
+   end function buildConformalOwnership
+
+#ifdef CompileWithMPI
+   subroutine initConformalHalo(this)
+      ! Lists the split x/y faces shared with each MPI neighbour: the faces this rank advances on
+      ! its first and last H planes are sent, the ghost copies on its halo planes are received.
+      ! Both sides must list the same faces in the same order, which is checked once here.
+      class(solver_t), intent(inout) :: this
+      type(conformal_ownership_t) :: ownership
+      integer(kind=4) :: first_plane, last_plane
+      integer(kind=4), dimension(4) :: counts_up_out, counts_up_in, counts_down_out, counts_down_in
+      integer(kind=4), dimension(:), allocatable :: keys_up_out, keys_up_in, keys_down_out, keys_down_in
+      logical :: consistent, all_consistent
+      integer(kind=4) :: layout, nprocs, ierr
+
+      layout = this%control%layoutnumber
+      nprocs = this%control%num_procs
+      ownership = buildConformalOwnership(this)
+      first_plane = this%sgg%Sweep(IHX)%ZI
+      last_plane = this%sgg%Sweep(IHX)%ZE
+      associate (fields => this%conformal_fields)
+         fields%send_up = selectHaloFaces(.true., last_plane, layout < nprocs - 1)
+         fields%recv_up = selectHaloFaces(.false., ownership%ghost_above, layout < nprocs - 1)
+         fields%send_down = selectHaloFaces(.true., first_plane, layout > 0)
+         fields%recv_down = selectHaloFaces(.false., ownership%ghost_below, layout > 0)
+
+         ! A face sent up is received as a ghost by the upper neighbour, and the other way round.
+         counts_up_out = [size(fields%send_up), size(fields%recv_up), 0, 0]
+         counts_down_out = [size(fields%send_down), size(fields%recv_down), 0, 0]
+         counts_up_in = [size(fields%recv_up), size(fields%send_up), 0, 0]
+         counts_down_in = [size(fields%recv_down), size(fields%send_down), 0, 0]
+         call exchange_z_neighbours(counts_up_out, counts_up_in, counts_down_out, counts_down_in, layout, nprocs, 31_4)
+         consistent = counts_up_in(1) == size(fields%recv_up) .and. counts_up_in(2) == size(fields%send_up) .and. &
+                      counts_down_in(1) == size(fields%recv_down) .and. counts_down_in(2) == size(fields%send_down)
+         call MPI_AllReduce(consistent, all_consistent, 1_4, MPI_LOGICAL, MPI_LAND, SUBCOMM_MPI, ierr)
+         if (.not. all_consistent) call log_msg(LOG_FATAL, 'MPI', &
+            'Conformal two-sided faces differ across an MPI cut: neighbouring ranks list different numbers of faces')
+
+         keys_up_out = faceKeys(fields%send_up)
+         keys_down_out = faceKeys(fields%send_down)
+         allocate(keys_up_in(4*size(fields%recv_up)), keys_down_in(4*size(fields%recv_down)))
+         call exchange_z_neighbours(keys_up_out, keys_up_in, keys_down_out, keys_down_in, layout, nprocs, 33_4)
+         consistent = all(keys_up_in == faceKeys(fields%recv_up)) .and. all(keys_down_in == faceKeys(fields%recv_down))
+         call MPI_AllReduce(consistent, all_consistent, 1_4, MPI_LOGICAL, MPI_LAND, SUBCOMM_MPI, ierr)
+         if (.not. all_consistent) call log_msg(LOG_FATAL, 'MPI', &
+            'Conformal two-sided faces differ across an MPI cut: neighbouring ranks list different faces')
+      end associate
+   contains
+      function selectHaloFaces(owned, plane, has_neighbour) result(indices)
+         logical, intent(in) :: owned, has_neighbour
+         integer(kind=4), intent(in) :: plane
+         integer(kind=4), dimension(:), allocatable :: indices
+         integer(kind=4) :: n
+         allocate(indices(0))
+         if (.not. has_neighbour) return
+         associate (faces => this%conformal_fields%faces, face_owned => this%conformal_fields%face_owned)
+            do n = 1, size(faces)
+               if (faces(n)%direction == FACE_Z) cycle
+               if (faces(n)%cell(3) /= plane) cycle
+               if (face_owned(n) .neqv. owned) cycle
+               indices = [indices, n]
+            end do
+            call sortFaceIndicesByKey(faces, indices)
+         end associate
+      end function
+
+      function faceKeys(indices) result(keys)
+         integer(kind=4), dimension(:), intent(in) :: indices
+         integer(kind=4), dimension(:), allocatable :: keys
+         integer :: m
+         allocate(keys(4*size(indices)))
+         do m = 1, size(indices)
+            keys(4*m-3:4*m-1) = this%conformal_fields%faces(indices(m))%cell
+            keys(4*m) = this%conformal_fields%faces(indices(m))%direction
+         end do
+      end function
+   end subroutine initConformalHalo
+
+   subroutine flushConformalHalo(this)
+      ! Copies the region I and II magnetic fields of the split faces advanced by each neighbour
+      ! into the local ghost faces. Called right after the H halo flush, so that the next E update
+      ! sees the same face fields as a serial run.
+      class(solver_t), intent(inout) :: this
+      real(kind=RKIND), dimension(:), allocatable :: send_up, recv_up, send_down, recv_down
+      if (.not. allocated(this%conformal_fields%send_up)) return
+      associate (fields => this%conformal_fields)
+         if (size(fields%send_up) + size(fields%recv_up) + size(fields%send_down) + size(fields%recv_down) == 0) return
+         send_up = packFaceFields(fields%send_up)
+         send_down = packFaceFields(fields%send_down)
+         allocate(recv_up(2*size(fields%recv_up)), recv_down(2*size(fields%recv_down)))
+         call exchange_z_neighbours(send_up, recv_up, send_down, recv_down, &
+                                    this%control%layoutnumber, this%control%num_procs, 35_4)
+         call unpackFaceFields(fields%recv_up, recv_up)
+         call unpackFaceFields(fields%recv_down, recv_down)
+      end associate
+   contains
+      function packFaceFields(indices) result(buffer)
+         integer(kind=4), dimension(:), intent(in) :: indices
+         real(kind=RKIND), dimension(:), allocatable :: buffer
+         integer :: m
+         allocate(buffer(2*size(indices)))
+         do m = 1, size(indices)
+            buffer(2*m-1) = this%conformal_fields%faces(indices(m))%region_I_fields%H
+            buffer(2*m) = this%conformal_fields%faces(indices(m))%region_II_fields%H
+         end do
+      end function
+
+      subroutine unpackFaceFields(indices, buffer)
+         integer(kind=4), dimension(:), intent(in) :: indices
+         real(kind=RKIND), dimension(:), intent(in) :: buffer
+         integer :: m
+         do m = 1, size(indices)
+            this%conformal_fields%faces(indices(m))%region_I_fields%H = buffer(2*m-1)
+            this%conformal_fields%faces(indices(m))%region_II_fields%H = buffer(2*m)
+         end do
+      end subroutine
+   end subroutine flushConformalHalo
+#endif
+
    subroutine solver_advanceConformalSGBC(this)
       class(solver_t) :: this
       call advanceConformalSGBCE(this%conformal_fields)
    end subroutine
-   ! subroutine initializeConformalSurfaceStates(this)
-   !    class(solver_t) :: this
-   !    type(sgbc_t), allocatable :: states(:), enlarged(:)
-   !    integer :: medium, i, split_direction, transverse_direction
-   !    type(face_t) :: face
-   !    real(kind=rkind) :: lower_fraction, grid_step
-   !    logical :: medium_is_sgbc
-
-   !    if (allocated(this%sgg%ConformalSGBCProfiles)) then
-   !       if (size(this%sgg%ConformalSGBCProfiles) > 0) then
-   !          if (this%control%num_procs > 1) then
-   !             call WarnErrReport('Conformal SGBC is not supported with more than one MPI rank.', .true.)
-   !             return
-   !          end if
-   !          if (this%control%resume) then
-   !             call WarnErrReport('Restart/resume is not supported for conformal SGBC.', .true.)
-   !             return
-   !          end if
-   !          if (.not. this%control%sgbccrank) then
-   !             call WarnErrReport('Conformal SGBC requires Crank-Nicolson time advancement.', .true.)
-   !             return
-   !          end if
-   !          if (this%control%stochastic) then
-   !             call WarnErrReport('Stochastic material deviations are not supported for conformal SGBC.', .true.)
-   !             return
-   !          end if
-   !       end if
-   !    end if
-
-   !    ! allocate(states(0))
-   !    ! do medium = 1, this%sgg%NumMedia
-   !    !    if (.not. (this%sgg%Med(medium)%Is%ConformalSGBC) .or. &
-   !    !        .not. this%sgg%Med(medium)%Is%Surface) cycle
-   !    !    medium_is_sgbc = this%sgg%Med(medium)%Is%ConformalSGBC
-   !    !    if (.not. allocated(this%sgg%Med(medium)%ConformalFace)) cycle
-   !    !    do i = 1, size(this%sgg%Med(medium)%ConformalFace)
-   !    !       face = this%sgg%Med(medium)%ConformalFace(i)
-   !    !       if (.not. face%is_two_sided) cycle
-
-   !    !       split_direction = face%split_direction
-   !    !       lower_fraction = face%lower_fraction
-   !    !       if (lower_fraction <= 1.0e-5_RKIND .or. lower_fraction >= 1.0_RKIND-1.0e-5_RKIND) cycle
-   !    !       if (surfaceStateExists(states, face%cell, face%direction)) cycle
-   !    !       allocate(enlarged(size(states)+1))
-   !    !       if (size(states) > 0) enlarged(1:size(states)) = states
-   !    !       enlarged(size(enlarged))%cell = face%cell
-   !    !       enlarged(size(enlarged))%face_direction = face%direction
-   !    !       enlarged(size(enlarged))%split_direction = split_direction
-   !    !       enlarged(size(enlarged))%lower_fraction = lower_fraction
-   !    !       enlarged(size(enlarged))%is_sgbc = medium_is_sgbc
-   !    !       enlarged(size(enlarged))%surface_normal_sign = face%surface_normal_sign
-   !    !       if (medium_is_sgbc) then
-   !    !          if (face%sgbc_profile_index < 1 .or. &
-   !    !              face%sgbc_profile_index > size(this%sgg%ConformalSGBCProfiles) .or. &
-   !    !              face%surface_normal_sign == 0) then
-   !    !             call WarnErrReport('Conformal SGBC face has invalid material or winding metadata.', .true.)
-   !    !             return
-   !    !          end if
-   !    !          transverse_direction = 6-face%direction-split_direction
-   !    !          if (transverse_direction < 1 .or. transverse_direction > 3) then
-   !    !             call WarnErrReport('Conformal SGBC face has an invalid split topology.', .true.)
-   !    !             return
-   !    !          end if
-   !    !          select case(split_direction)
-   !    !          case(1); grid_step = 1.0_RKIND/this%Idxe(face%cell(1))
-   !    !          case(2); grid_step = 1.0_RKIND/this%Idye(face%cell(2))
-   !    !          case(3); grid_step = 1.0_RKIND/this%Idze(face%cell(3))
-   !    !          end select
-   !    !          call enlarged(size(enlarged))%sgbc%init( &
-   !    !             this%sgg%ConformalSGBCProfiles(face%sgbc_profile_index), this%sgg%dt, &
-   !    !             lower_fraction*grid_step, (1.0_RKIND-lower_fraction)*grid_step, &
-   !    !             this%control%sgbcFreq, this%control%sgbcresol, this%control%sgbcdepth, &
-   !    !             face%surface_normal_sign < 0)
-   !    !       end if
-   !    !       call move_alloc(enlarged, states)
-   !    !    end do
-   !    ! end do
-   !    ! call move_alloc(states, this%conformal_surface_faces)
-   ! end subroutine initializeConformalSurfaceStates
-
-   ! logical function surfaceStateExists(states, cell, direction)
-   !    type(conformal_surface_face_state_t), dimension(:), intent(in) :: states
-   !    integer(kind=4), dimension(3), intent(in) :: cell
-   !    integer, intent(in) :: direction
-   !    integer :: n
-   !    surfaceStateExists = .false.
-   !    do n = 1, size(states)
-   !       if (states(n)%face_direction == direction .and. all(states(n)%cell == cell)) then
-   !          surfaceStateExists = .true.
-   !          return
-   !       end if
-   !    end do
-   ! end function surfaceStateExists
-
-   ! real(kind=rkind) function leviCivita(first, second, third) result(value)
-   !    integer, intent(in) :: first, second, third
-   !    if (first == second .or. second == third .or. first == third) then
-   !       value = 0.0_RKIND
-   !    else if ((first == 1 .and. second == 2 .and. third == 3) .or. &
-   !             (first == 2 .and. second == 3 .and. third == 1) .or. &
-   !             (first == 3 .and. second == 1 .and. third == 2)) then
-   !       value = 1.0_RKIND
-   !    else
-   !       value = -1.0_RKIND
-   !    end if
-   ! end function leviCivita
-
    subroutine solver_advanceEDispersiveE(this)
       class(solver_t) :: this
       if (this%thereAre%Edispersives) call AdvanceEDispersiveE(this%sgg)
@@ -2860,6 +2980,7 @@ contains
          call print11(this%control%layoutnumber,SEPARADOR//separador//separador)
          call flush_and_save_resume(this%sgg, this%bounds, this%control%layoutnumber, this%control%num_procs, this%control%nInputRoot, this%control%nresumeable2, this%thereare, this%n,this%eps0,this%mu0, this%everflushed,  &
          Ex, Ey, Ez, Hx, Hy, Hz,this%control%wiresflavor,this%control%simu_devia,this%control%stochastic)
+         call save_outputs_dft_state(this%sgg%time(this%n))
          write(dubuf,'(a,i9)')  ' DONE FINAL FLUSHING OF RESTARTING FIELDS N=',this%n
          call print11(this%control%layoutnumber,SEPARADOR//separador//separador)
          call print11(this%control%layoutnumber,dubuf)
@@ -2875,7 +2996,7 @@ contains
       call print11(this%control%layoutnumber,dubuf)
       call print11(this%control%layoutnumber,SEPARADOR//separador//separador)
       if (this%thereAre%Observation) then
-         call flush_outputs(this%sgg%time, this%n, this%control, fieldReference, this%bounds, .TRUE.)
+         call flush_outputs(this%sgg%time, this%n, this%control, fieldReference, this%bounds, .TRUE., .TRUE.)
       end if
 #ifdef CompileWithMTLN
       if (this%mtlnObservationInitialized) call CloseMTLNObservation()
@@ -2993,7 +3114,78 @@ contains
       return
    end subroutine destroy_and_deallocate
 
-   
-   
+   subroutine reportmedia(sgg)
+      type(SGGFDTDINFO_t), intent(in) :: sgg
+      integer(kind=4) :: j
+      character(len=BUFSIZE) :: buff
+
+      do j = 0, sgg%NumMedia
+         write(buff,*) '_____________________________'
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'MEDIO :  ', j
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'Priority ', sgg%Med(j)%Priority
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'Epr ', sgg%Med(j)%Epr
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'Sigma ', sgg%Med(j)%Sigma
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'Mur ', sgg%Med(j)%Mur
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'SigmaM ', sgg%Med(j)%SigmaM
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'Is PML ', sgg%Med(j)%Is%PML
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'Is PEC ', sgg%Med(j)%Is%PEC
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'Is ThinWIRE ', sgg%Med(j)%Is%ThinWire
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'Is MULTIWIRE ', sgg%Med(j)%Is%Multiwire
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'Is SlantedWIRE ', sgg%Med(j)%Is%SlantedWire
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'Is EDispersive ', sgg%Med(j)%Is%EDispersive
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'Is EDispersiveaANIS', sgg%Med(j)%Is%EDispersiveANIS
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'Is MDispersive ', sgg%Med(j)%Is%MDispersive
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'Is MDispersiveANIS ', sgg%Med(j)%Is%MDispersiveANIS
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'Is ThinSlot ', sgg%Med(j)%Is%ThinSlot
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'Is SGBC ', sgg%Med(j)%Is%SGBC
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'Is Lossy ', sgg%Med(j)%Is%Lossy
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'Is Multiport ', sgg%Med(j)%Is%multiport
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'Is AnisMultiport ', sgg%Med(j)%Is%anismultiport
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'Is MultiportPadding ', sgg%Med(j)%Is%multiportpadding
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'Is Dielectric ', sgg%Med(j)%Is%DIELECTRIC
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'Is ThinSlot ', sgg%Med(j)%Is%ThinSlot
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'Is Anisotropic ', sgg%Med(j)%Is%Anisotropic
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'Is Needed ', sgg%Med(j)%Is%Needed
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'Is already_YEEadvanced_byconformal ', sgg%Med(j)%Is%already_YEEadvanced_byconformal
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'Iss split_and_useless ', sgg%Med(j)%Is%split_and_useless
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'Is Volume ', sgg%Med(j)%Is%Volume
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'Is Surface ', sgg%Med(j)%Is%Surface
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) 'Is Line ', sgg%Med(j)%Is%Line
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+         write(buff,*) '_____________________________'
+         call log_msg(LOG_INFO, 'MEDIA', Trim(buff))
+      end do
+      return
+   end subroutine reportmedia
 
 end module

@@ -11,6 +11,7 @@ module output_m
    use movieProbeOutput_m
    use frequencySliceProbeOutput_m
    use farFieldOutput_m
+   use farfield_m, only: farfield_buffer_bytes
    use mapVTKOutput_m
    use outputDecomposition_m, only: output_partition_t, build_output_partition, point_is_owned_by_rank, &
                                     OUTPUT_PARTITION_SUCCESS, OUTPUT_PARTITION_INVALID_ARGUMENT
@@ -19,7 +20,9 @@ module output_m
    use outputTypes_m, only: solver_output_t, problem_info_t, output_artifact_t, &
                               spheric_domain_t, cell_coordinate_t, field_data_t, fields_reference_t, &
                               TIME_DOMAIN, FREQUENCY_DOMAIN, BOTH_DOMAIN, UNDEFINED_DOMAIN, volumetric_publication_t, &
-                              OUTPUT_ARTIFACT_UNDEFINED
+                              OUTPUT_ARTIFACT_UNDEFINED, OUTPUT_TIME_BUFFER_SIZE, SMALL_PROBE_BUFFER_SIZE, &
+                              time_buffer_capacity, outputFlushSteps_g
+use memoryBudget_m, only: check_memory_budget
 #ifdef CompileWithMPI
    use mpi
 #endif
@@ -39,9 +42,13 @@ module output_m
    public :: init_outputs
    public :: update_outputs
    public :: flush_outputs
+   public :: save_outputs_dft_state
+   public :: load_outputs_dft_state
    public :: close_outputs
    public :: delete_outputs
    public :: GetOutputPartition
+   public :: estimate_outputs_memory, report_outputs_memory, flush_cadence_from_counts
+   public :: estimate_outputs_memory_from_requests, estimate_hdf5_workspace_bytes
    public :: POINT_PROBE_ID, WIRE_CURRENT_PROBE_ID, WIRE_CHARGE_PROBE_ID, BULK_PROBE_ID, &
              MOVIE_PROBE_ID, FREQUENCY_SLICE_PROBE_ID, FAR_FIELD_PROBE_ID, LINE_PROBE_ID, MTLN_PROBE_ID
    !===========================
@@ -61,6 +68,10 @@ module output_m
                                       FREQUENCY_SLICE_PROBE_ID = 6, &
                                       FAR_FIELD_PROBE_ID = 7, &
                                       MAPVTK_ID = 8, LINE_PROBE_ID = 9, MTLN_PROBE_ID = 10
+
+   character(len=*), parameter :: OUTPUT_KIND_NAMES(0:MTLN_PROBE_ID) = [character(len=16) :: &
+                                  'point', 'wire current', 'wire charge', 'bulk current', '', 'movie', &
+                                  'frequency slice', 'far field', 'map VTK', 'line', 'MTLN']
 
    real(kind=RKIND), save           ::  eps0, mu0
    real(kind=RKIND), pointer, dimension(:), save  ::  InvEps, InvMu
@@ -107,6 +118,11 @@ module output_m
    end interface
 
    interface close_solver_output
+      module procedure close_point_probe_output
+      module procedure close_wire_current_probe_output
+      module procedure close_wire_charge_probe_output
+      module procedure close_bulk_probe_output
+      module procedure close_line_probe_output
       module procedure close_movie_probe_output
       module procedure close_frequency_slice_probe_output
    end interface
@@ -134,7 +150,7 @@ contains
    end subroutine GetOutputPartition
 
    subroutine init_outputs(sgg, media, sinpml_fullsize, materialTags, bounds, control, observationsExists, &
-                           wiresExists, eps0_input, mu0_input)
+                           wiresExists, eps0_input, mu0_input, farFieldsExists)
 
       type(SGGFDTDINFO_t), intent(in) ::  sgg
       type(media_matrices_t), target, intent(in) :: media
@@ -145,6 +161,7 @@ contains
       logical, intent(inout) :: wiresExists
       logical, intent(out) :: observationsExists
       real(kind=RKIND), intent(in), optional :: eps0_input, mu0_input
+      logical, intent(out), optional :: farFieldsExists
 
       type(domain_t) :: domain
       type(spheric_domain_t) :: sphericRange
@@ -154,6 +171,7 @@ contains
       integer(kind=SINGLE) :: NODE
       integer(kind=SINGLE) :: outputCount
       integer(kind=SINGLE) :: requestedOutputs
+      integer(kind=8) :: requestBytes, hdf5Bytes
       logical :: mapHasData
       character(len=BUFSIZE) :: outputTypeExtension
 #ifdef CompileWithMPI
@@ -167,10 +185,12 @@ contains
       logical :: thereAreMtlnObservations = .false.
 #endif
       observationsExists = .false.
+      if (present(farFieldsExists)) farFieldsExists = .false.
       eps0 = EPSILON_VACUUM
       mu0 = MU_VACUUM
       if (present(eps0_input)) eps0 = eps0_input
       if (present(mu0_input)) mu0 = mu0_input
+      if (control%resume) call set_resume_trim_time(control%resume_time)
       requestedOutputs = get_required_output_count(sgg)
 
       problemInfo%geometryToMaterialData => media
@@ -202,11 +222,11 @@ contains
          mtln_solver => GetSolverPtr()
          if (.not. allocated(mtln_solver%bundles)) then
             if (control%layoutnumber == 0) then
-               call print11(0, 'WARNING: mtln solver has not bundles allocated. No MTLN bundle requests were found.')
+               call log_msg(LOG_WARN, 'OUTPUT', 'mtln solver has not bundles allocated. No MTLN bundle requests were found.')
             end if
          else if (size(mtln_solver%bundles) == 0) then
             if (control%layoutnumber == 0) then
-               call print11(0, 'WARNING: mtln solver has not bundles registered. No MTLN bundle requests were found.')
+               call log_msg(LOG_WARN, 'OUTPUT', 'mtln solver has not bundles registered. No MTLN bundle requests were found.')
             end if
          else
             mtlnObservationExist: do i = 1, size(mtln_solver%bundles)
@@ -221,6 +241,11 @@ contains
          end if
       end block
 #endif
+
+      call choose_flush_steps(sgg, control)
+      call estimate_outputs_memory_from_requests(sgg, control, requestBytes)
+      call estimate_hdf5_workspace_bytes(sgg, control, hdf5Bytes)
+      call check_memory_budget(requestBytes + hdf5Bytes, 'before output initialization')
 
       do ii = 1, sgg%NumberRequest
          domain = preprocess_domain(sgg%Observation(ii), sgg%time, sgg%dt, control%finaltimestep, &
@@ -255,13 +280,13 @@ contains
                   call MPI_Allreduce(localMapMinimum, globalMapMinimum, 3, MPI_INTEGER, MPI_MIN, &
                                      SUBCOMM_MPI, mpiError)
                   if (mpiError /= MPI_SUCCESS) then
-                     call StopOnError(control%layoutnumber, control%num_procs, &
+                     call log_msg(LOG_FATAL, 'OUTPUT', &
                                       'Unable to determine distributed geometry map lower bounds')
                   end if
                   call MPI_Allreduce(localMapMaximum, globalMapMaximum, 3, MPI_INTEGER, MPI_MAX, &
                                      SUBCOMM_MPI, mpiError)
                   if (mpiError /= MPI_SUCCESS) then
-                     call StopOnError(control%layoutnumber, control%num_procs, &
+                     call log_msg(LOG_FATAL, 'OUTPUT', &
                                       'Unable to determine distributed geometry map upper bounds')
                   end if
                   globalMapLower = cell_coordinate_t(globalMapMinimum(1), globalMapMinimum(2), globalMapMinimum(3))
@@ -286,12 +311,12 @@ contains
                   call MPI_Allgather(localMapPath, BUFSIZE, MPI_CHARACTER, mapPiecePaths, BUFSIZE, &
                                      MPI_CHARACTER, SUBCOMM_MPI, mpiError)
                   if (mpiError /= MPI_SUCCESS) then
-                     call StopOnError(control%layoutnumber, control%num_procs, &
+                     call log_msg(LOG_FATAL, 'OUTPUT', &
                                       'Unable to collect distributed geometry map paths')
                   end if
                   call MPI_Barrier(SUBCOMM_MPI, mpiError)
                   if (mpiError /= MPI_SUCCESS) then
-                     call StopOnError(control%layoutnumber, control%num_procs, &
+                     call log_msg(LOG_FATAL, 'OUTPUT', &
                                       'Unable to synchronize distributed geometry map output')
                   end if
                   if (control%layoutnumber == 0) then
@@ -308,15 +333,18 @@ contains
                outputs(outputCount)%outputID = POINT_PROBE_ID
 
                allocate (outputs(outputCount)%pointProbe)
-                 call init_solver_output(outputs(outputCount)%pointProbe, lowerBound, outputRequestType, domain, outputTypeExtension, control%mpidir, sgg%dt, &
-                                       sgg%NumPlaneWaves >= 1)
+                 call init_solver_output(outputs(outputCount)%pointProbe, lowerBound, outputRequestType, domain, &
+                                       outputTypeExtension, control%mpidir, sgg%dt, sgg%NumPlaneWaves >= 1, &
+                                       append_to_file=control%resume)
             case (IJX, IJY, IJZ)
                if (wiresExists) then
                   outputCount = outputCount + 1
                   outputs(outputCount)%outputID = WIRE_CURRENT_PROBE_ID
 
                   allocate (outputs(outputCount)%wireCurrentProbe)
-                   call init_solver_output(outputs(outputCount)%wireCurrentProbe, lowerBound, NODE, outputRequestType, domain, problemInfo%materialList, outputTypeExtension, control%mpidir, control%wiresflavor)
+                   call init_solver_output(outputs(outputCount)%wireCurrentProbe, lowerBound, NODE, outputRequestType, &
+                                           domain, problemInfo%materialList, outputTypeExtension, control%mpidir, &
+                                           control%wiresflavor, append_to_file=control%resume)
                end if
 
             case (IQX, IQY, IQZ)
@@ -324,25 +352,29 @@ contains
                outputs(outputCount)%outputID = WIRE_CHARGE_PROBE_ID
 
                allocate (outputs(outputCount)%wireChargeProbe)
-                 call init_solver_output(outputs(outputCount)%wireChargeProbe, lowerBound, NODE, outputRequestType, domain, outputTypeExtension, control%mpidir, control%wiresflavor)
+                 call init_solver_output(outputs(outputCount)%wireChargeProbe, lowerBound, NODE, outputRequestType, &
+                                         domain, outputTypeExtension, control%mpidir, control%wiresflavor, &
+                                         append_to_file=control%resume)
 
             case (IBLOQUEJX, IBLOQUEJY, IBLOQUEJZ, IBLOQUEMX, IBLOQUEMY, IBLOQUEMZ)
                outputCount = outputCount + 1
                outputs(outputCount)%outputID = BULK_PROBE_ID
 
                allocate (outputs(outputCount)%bulkCurrentProbe)
-                 call init_solver_output(outputs(outputCount)%bulkCurrentProbe, lowerBound, upperBound, outputRequestType, domain, outputTypeExtension, control%mpidir)
+                 call init_solver_output(outputs(outputCount)%bulkCurrentProbe, lowerBound, upperBound, outputRequestType, &
+                                         domain, outputTypeExtension, control%mpidir, append_to_file=control%resume)
 
             case (LINEINTEGRAL)
                if (domain%domainType /= TIME_DOMAIN) then
-                  call stoponerror(0, 0, 'Line probes only support the time domain')
+                  call log_msg(LOG_FATAL, 'OUTPUT', 'Line probes only support the time domain')
                else
                   outputCount = outputCount + 1
                   outputs(outputCount)%outputID = LINE_PROBE_ID
                   allocate (outputs(outputCount)%lineProbe)
                   call init_line_probe_output(outputs(outputCount)%lineProbe, sgg%observation(ii)%P(i)%line, domain, &
                                               trim(outputTypeExtension)//'_LI', &
-                                              sgg%Sweep, control%layoutnumber, control%num_procs)
+                                              sgg%Sweep, control%layoutnumber, control%num_procs, &
+                                              append_to_file=control%resume)
                end if
 
             case (ICUR, IMEC, IMHC, ICURX, ICURY, ICURZ, IEXC, IEYC, IEZC, IHXC, IHYC, IHZC)
@@ -374,6 +406,8 @@ contains
 
                outputCount = outputCount + 1
                outputs(outputCount)%outputID = FAR_FIELD_PROBE_ID
+               !restart fields must carry the far-field state whenever a far-field probe exists
+               if (present(farFieldsExists)) farFieldsExists = .true.
                allocate (outputs(outputCount)%farFieldOutput)
 #ifdef CompileWithMPI
                call configure_far_field_mpi(outputs(outputCount), lowerBound, upperBound)
@@ -384,7 +418,7 @@ contains
 #endif
                                        eps0, mu0)
             case default
-               call stoponerror(0, 0, 'OutputRequestType type not implemented yet on new observations')
+               call log_msg(LOG_FATAL, 'OUTPUT', 'OutputRequestType type not implemented yet on new observations')
             end select
          end do
       end do
@@ -398,6 +432,48 @@ contains
 #endif
       return
    contains
+   ! Halves the line/movie flush period until the time buffers of all movies fit MOVIE_BUFFER_BUDGET bytes per rank.
+   ! A full-domain movie keeps OUTPUT_TIME_BUFFER_SIZE frames of every cell otherwise, which does not fit for large meshes.
+   ! The period stays a power of two so it divides SMALL_PROBE_BUFFER_SIZE, and is the same on every rank.
+   subroutine choose_flush_steps(sgg, control)
+      type(SGGFDTDINFO_t), intent(in) :: sgg
+      type(sim_control_t), intent(in) :: control
+      integer(kind=8), parameter :: MOVIE_BUFFER_BUDGET = 1073741824_8
+      integer(kind=8) :: frameBytes
+      integer :: ii, i
+      type(domain_t) :: domain
+#ifdef CompileWithMPI
+      integer :: localSteps, mpiError
+#endif
+
+      frameBytes = 0
+      do ii = 1, sgg%NumberRequest
+         domain = preprocess_domain(sgg%Observation(ii), sgg%time, sgg%dt, control%finaltimestep, control%saveall)
+         if (domain%domainType /= TIME_DOMAIN) cycle
+         do i = 1, sgg%Observation(ii)%nP
+            associate (p => sgg%Observation(ii)%P(i))
+               select case (p%what)
+               case (ICUR, IMEC, IMHC, ICURX, ICURY, ICURZ, IEXC, IEYC, IEZC, IHXC, IHYC, IHZC)
+                  ! module movies buffer x, y and z; single-component movies buffer one component
+                  frameBytes = frameBytes + merge(3_8, 1_8, any([ICUR, IMEC, IMHC] == p%what))*RKIND* &
+                               int(p%XE - p%XI + 1, 8)*int(p%YE - p%YI + 1, 8)*int(p%ZE - p%ZI + 1, 8)
+               end select
+            end associate
+         end do
+      end do
+
+      outputFlushSteps_g = OUTPUT_TIME_BUFFER_SIZE
+      do while (outputFlushSteps_g > 1 .and. outputFlushSteps_g*frameBytes > MOVIE_BUFFER_BUDGET)
+         outputFlushSteps_g = outputFlushSteps_g/2
+      end do
+#ifdef CompileWithMPI
+      if (control%num_procs > 1) then
+         localSteps = outputFlushSteps_g
+         call MPI_Allreduce(localSteps, outputFlushSteps_g, 1, MPI_INTEGER, MPI_MIN, SUBCOMM_MPI, mpiError)
+      end if
+#endif
+   end subroutine choose_flush_steps
+
 #ifdef CompileWithMPI
       subroutine configure_far_field_mpi(output, lower_bound, upper_bound)
          type(solver_output_t), intent(inout) :: output
@@ -468,7 +544,7 @@ contains
             call MPI_Allgather(outputPartitions(output_index)%has_data, 1, MPI_LOGICAL, rank_has_data, 1, &
                                MPI_LOGICAL, SUBCOMM_MPI, ierr)
             if (ierr /= MPI_SUCCESS) then
-               call StopOnError(control%layoutnumber, control%num_procs, &
+               call log_msg(LOG_FATAL, 'OUTPUT', &
                                 'Unable to identify distributed output participants')
             end if
          else
@@ -495,7 +571,7 @@ contains
                                                       collective_status)
          end if
          if (collective_status /= OUTPUT_COLLECTIVE_SUCCESS) then
-            call StopOnError(control%layoutnumber, control%num_procs, &
+            call log_msg(LOG_FATAL, 'OUTPUT', &
                              'Unable to configure distributed output publication')
          end if
 
@@ -513,7 +589,7 @@ contains
             if (publication%local_participates) color = 0
             call MPI_Comm_split(SUBCOMM_MPI, color, control%layoutnumber, publication%communicator, ierr)
             if (ierr /= MPI_SUCCESS) then
-               call StopOnError(control%layoutnumber, control%num_procs, &
+               call log_msg(LOG_FATAL, 'OUTPUT', &
                                 'Unable to create distributed output communicator')
             end if
             if (publication%local_participates) then
@@ -664,14 +740,15 @@ contains
          case (MAPVTK_ID)
          case (MTLN_PROBE_ID)
          case default
-            call stoponerror(0, 0, 'Output update not implemented')
+            call log_msg(LOG_FATAL, 'OUTPUT', 'Output update not implemented')
          end select
       end do
 
    end subroutine update_outputs
 
    ! Single sampling rule for every time-domain probe. Also guards the buffers sized by
-   ! time_buffer_capacity, which assume outputs are flushed every OUTPUT_TIME_BUFFER_SIZE steps.
+   ! time_buffer_capacity, which assume outputs are flushed every OUTPUT_TIME_BUFFER_SIZE steps
+   ! (SMALL_PROBE_BUFFER_SIZE for point, wire and bulk probes).
    logical function time_sample_due(output, timeIndex, discreteTime) result(sampleDue)
       type(solver_output_t), intent(in) :: output
       integer(kind=SINGLE), intent(in) :: timeIndex
@@ -705,8 +782,8 @@ contains
       integer(kind=SINGLE), intent(in) :: nTime
       real(kind=RKIND_TIME), allocatable, intent(in) :: timeStep(:)
       if (.not. allocated(timeStep)) return
-      if (nTime >= size(timeStep)) call StopOnError(0, 0, &
-                                                    'Probe time buffer full: flush outputs every OUTPUT_TIME_BUFFER_SIZE steps')
+      if (nTime >= size(timeStep)) call log_msg(LOG_FATAL, 'OUTPUT', &
+                                                    'Probe time buffer full: flush outputs every outputFlushSteps_g steps')
    end subroutine check_time_buffer
 
    logical function is_time_sample_due(domain, timeIndex, discreteTime) result(sampleDue)
@@ -725,13 +802,14 @@ contains
                   discreteTime <= domain%tstop + boundaryTolerance
    end function is_time_sample_due
 
-   subroutine flush_outputs(simulationTimeArray, simulationTimeIndex, control, fields, bounds, farFieldFlushRequested)
+   subroutine flush_outputs(simulationTimeArray, simulationTimeIndex, control, fields, bounds, farFieldFlushRequested, flushSmallProbes)
       implicit none
       type(fields_reference_t), target :: fields
       type(fields_reference_t), pointer :: fieldsPtr
       type(sim_control_t), intent(in) :: control
       type(bounds_t), intent(in) :: bounds
       logical, intent(in) :: farFieldFlushRequested
+      logical, intent(in) :: flushSmallProbes !point, wire and bulk probes buffer SMALL_PROBE_BUFFER_SIZE steps, so they may skip a flush
       real(kind=RKIND_TIME), pointer, dimension(:), intent(in) :: simulationTimeArray
       integer, intent(in) :: simulationTimeIndex
       integer :: outIdx
@@ -741,13 +819,13 @@ contains
       do outIdx = 1, size(outputs)
          select case (outputs(outIdx)%outputID)
          case (POINT_PROBE_ID)
-            call flush_solver_output(outputs(outIdx)%pointProbe)
+            if (flushSmallProbes) call flush_solver_output(outputs(outIdx)%pointProbe)
          case (WIRE_CURRENT_PROBE_ID)
-            call flush_solver_output(outputs(outIdx)%wireCurrentProbe)
+            if (flushSmallProbes) call flush_solver_output(outputs(outIdx)%wireCurrentProbe)
          case (WIRE_CHARGE_PROBE_ID)
-            call flush_solver_output(outputs(outIdx)%wireChargeProbe)
+            if (flushSmallProbes) call flush_solver_output(outputs(outIdx)%wireChargeProbe)
          case (BULK_PROBE_ID)
-            call flush_solver_output(outputs(outIdx)%bulkCurrentProbe)
+            if (flushSmallProbes) call flush_solver_output(outputs(outIdx)%bulkCurrentProbe)
          case (LINE_PROBE_ID)
             call flush_solver_output(outputs(outIdx)%lineProbe)
          case (MOVIE_PROBE_ID)
@@ -761,33 +839,363 @@ contains
       end do
    end subroutine flush_outputs
 
+   subroutine save_outputs_dft_state(time)
+      real(kind=RKIND_TIME), intent(in) :: time
+      integer :: outIdx
+
+      if (.not. associated(outputs)) return
+      do outIdx = 1, size(outputs)
+         select case (outputs(outIdx)%outputID)
+         case (POINT_PROBE_ID)
+            call save_point_probe_dft_state(outputs(outIdx)%pointProbe, time)
+         case (FREQUENCY_SLICE_PROBE_ID)
+            call save_frequency_slice_dft_state(outputs(outIdx)%frequencySliceProbe, time)
+         end select
+      end do
+   end subroutine save_outputs_dft_state
+
+   subroutine load_outputs_dft_state(time)
+      real(kind=RKIND_TIME), intent(in) :: time
+      integer :: outIdx
+
+      if (.not. associated(outputs)) return
+      do outIdx = 1, size(outputs)
+         select case (outputs(outIdx)%outputID)
+         case (POINT_PROBE_ID)
+            call load_point_probe_dft_state(outputs(outIdx)%pointProbe, time)
+         case (FREQUENCY_SLICE_PROBE_ID)
+            call load_frequency_slice_dft_state(outputs(outIdx)%frequencySliceProbe, time)
+         end select
+      end do
+   end subroutine load_outputs_dft_state
+
+   function request_domain(observation, simulationTimeStep) result(domain)
+      type(Obses_t), intent(in) :: observation
+      real(kind=RKIND_TIME), intent(in) :: simulationTimeStep
+      type(domain_t) :: domain
+
+      domain = domain_t()
+      if (observation%TimeDomain .and. observation%FreqDomain) then
+         domain%domainType = BOTH_DOMAIN
+         domain%fnum = frequency_count(observation)
+      else if (observation%TimeDomain) then
+         domain%domainType = TIME_DOMAIN
+      else if (observation%FreqDomain) then
+         domain%domainType = FREQUENCY_DOMAIN
+         domain%fnum = frequency_count(observation)
+      else
+         domain%domainType = UNDEFINED_DOMAIN
+      end if
+      if (simulationTimeStep > 0.0_RKIND_TIME .and. observation%TimeStep > 0.0_RKIND_TIME) then
+         domain%tstride = max(1_SINGLE, int(observation%TimeStep/simulationTimeStep, kind=SINGLE))
+      else
+         domain%tstride = 1_SINGLE
+      end if
+   end function request_domain
+
+   ! Conservative estimate of the persistent probe buffers before init_outputs
+   ! constructs them.  The post-allocation estimate_outputs_memory remains the
+   ! authoritative value for the buffers that actually exist.
+   subroutine estimate_outputs_memory_from_requests(sgg, control, bytes)
+      type(SGGFDTDINFO_t), intent(in) :: sgg
+      type(sim_control_t), intent(in) :: control
+      integer(kind=8), intent(out) :: bytes
+
+      type(domain_t) :: domain
+      integer(kind=8) :: bytesPerReal, bytesPerTime, bytesPerComplex, bytesPerTag
+      integer(kind=8) :: regionVolume, bufferSteps, surfaceCells
+      integer(kind=8) :: nx, ny, nz
+      integer(kind=4) :: ii, i, what
+
+      bytes = 0_8
+      bytesPerReal = int(storage_size(1.0_RKIND)/8, 8)
+      bytesPerTime = int(storage_size(1.0_RKIND_TIME)/8, 8)
+      bytesPerComplex = int(storage_size((1.0_CKIND, 1.0_CKIND))/8, 8)
+      bytesPerTag = int(storage_size(0_IKINDMTAG)/8, 8)
+
+      do ii = 1, sgg%NumberRequest
+         domain = request_domain(sgg%Observation(ii), sgg%dt)
+         if (domain%domainType == UNDEFINED_DOMAIN) cycle
+         do i = 1, sgg%Observation(ii)%nP
+            what = sgg%Observation(ii)%P(i)%What
+            nx = int(max(1, sgg%Observation(ii)%P(i)%XE - sgg%Observation(ii)%P(i)%XI + 1), 8)
+            ny = int(max(1, sgg%Observation(ii)%P(i)%YE - sgg%Observation(ii)%P(i)%YI + 1), 8)
+            nz = int(max(1, sgg%Observation(ii)%P(i)%ZE - sgg%Observation(ii)%P(i)%ZI + 1), 8)
+            regionVolume = nx * ny * nz
+            surfaceCells = nx * ny + nx * nz + ny * nz
+            select case (what)
+            case (IEX, IEY, IEZ, IHX, IHY, IHZ)
+               bufferSteps = int(time_buffer_capacity(domain, SMALL_PROBE_BUFFER_SIZE), 8)
+               bytes = bytes + bufferSteps * (bytesPerTime + 2_8 * bytesPerReal)
+               if (any(domain%domainType == [FREQUENCY_DOMAIN, BOTH_DOMAIN])) then
+                  bytes = bytes + int(max(1_4, int(domain%fnum, 4)), 8) * (bytesPerReal + 4_8 * bytesPerComplex)
+               end if
+            case (IJX, IJY, IJZ)
+               bufferSteps = int(time_buffer_capacity(domain, SMALL_PROBE_BUFFER_SIZE), 8)
+               bytes = bytes + bufferSteps * (bytesPerTime + 5_8 * bytesPerReal)
+            case (IQX, IQY, IQZ)
+               bufferSteps = int(time_buffer_capacity(domain, SMALL_PROBE_BUFFER_SIZE), 8)
+               bytes = bytes + bufferSteps * (bytesPerTime + bytesPerReal)
+            case (IBLOQUEJX, IBLOQUEJY, IBLOQUEJZ, IBLOQUEMX, IBLOQUEMY, IBLOQUEMZ)
+               bufferSteps = int(time_buffer_capacity(domain, SMALL_PROBE_BUFFER_SIZE), 8)
+               bytes = bytes + bufferSteps * (bytesPerTime + bytesPerReal)
+            case (LINEINTEGRAL)
+               bufferSteps = int(time_buffer_capacity(domain), 8)
+               bytes = bytes + int(size(sgg%Observation(ii)%P(i)%line), 8) * 8_8
+               bytes = bytes + bufferSteps * int(size(sgg%Observation(ii)%P(i)%line), 8) * &
+                       (bytesPerTime + bytesPerReal)
+            case (ICUR, IMEC, IMHC, ICURX, ICURY, ICURZ, IEXC, IEYC, IEZC, IHXC, IHYC, IHZC)
+               bufferSteps = int(time_buffer_capacity(domain), 8)
+               if (domain%domainType == TIME_DOMAIN) then
+                  bytes = bytes + bufferSteps * (bytesPerTime + 3_8 * regionVolume * bytesPerReal)
+                  bytes = bytes + regionVolume * (3_8 * bytesPerTag + 3_8 * bytesPerReal + 4_8 * bytesPerReal)
+               else
+                  bytes = bytes + int(max(1_4, int(domain%fnum, 4)), 8) * (bytesPerReal + 3_8 * regionVolume * bytesPerComplex)
+                  bytes = bytes + regionVolume * (3_8 * bytesPerTag + 3_8 * bytesPerReal + 4_8 * bytesPerReal)
+               end if
+            case (farfield)
+               ! The far-field accumulators occupy the six box faces; before
+               ! init_outputs they do not exist yet, so use a face bound.
+               bytes = bytes + surfaceCells * 64_8 * bytesPerComplex
+            case (MAPVTK)
+               bytes = bytes + regionVolume * (4_8 * bytesPerReal + 2_8 * 4_8)
+            case default
+               continue
+            end select
+         end do
+      end do
+#ifdef CompileWithMTLN
+      block
+         type(mtln_solver_t), pointer :: mtln_solver
+         integer :: bundle, probe
+         mtln_solver => GetSolverPtr()
+         if (allocated(mtln_solver%bundles)) then
+            do bundle = 1, size(mtln_solver%bundles)
+               if (.not. allocated(mtln_solver%bundles(bundle)%probes)) cycle
+               do probe = 1, size(mtln_solver%bundles(bundle)%probes)
+                  bytes = bytes + int(SMALL_PROBE_BUFFER_SIZE, 8) * 5_8 * bytesPerReal
+               end do
+            end do
+         end if
+      end block
+#endif
+   end subroutine estimate_outputs_memory_from_requests
+
+   ! Estimate of semba-fdtd's own HDF5 staging buffers plus a conservative
+   ! allowance for the HDF5 chunk cache.  HDF5 internal allocations are not
+   ! directly observable; the chunk target used by the writer is 1 MiB.
+   subroutine estimate_hdf5_workspace_bytes(sgg, control, bytes)
+      type(SGGFDTDINFO_t), intent(in) :: sgg
+      type(sim_control_t), intent(in) :: control
+      integer(kind=8), intent(out) :: bytes
+
+      type(domain_t) :: domain
+      integer(kind=8) :: regionVolume, datasetCache, fileOverhead
+      integer(kind=4) :: ii, i, what, datasetCount
+
+      bytes = 0_8
+      datasetCache = 1048576_8
+      fileOverhead = 16_8 * 1048576_8
+      datasetCount = 0
+
+      do ii = 1, sgg%NumberRequest
+         domain = request_domain(sgg%Observation(ii), sgg%dt)
+         if (domain%domainType == UNDEFINED_DOMAIN) cycle
+         do i = 1, sgg%Observation(ii)%nP
+            what = sgg%Observation(ii)%P(i)%What
+            select case (what)
+            case (ICUR, IMEC, IMHC, ICURX, ICURY, ICURZ, IEXC, IEYC, IEZC, IHXC, IHYC, IHZC)
+               if (domain%domainType == TIME_DOMAIN) then
+                  regionVolume = int(max(1, sgg%Observation(ii)%P(i)%XE - sgg%Observation(ii)%P(i)%XI + 1), 8) * &
+                                 int(max(1, sgg%Observation(ii)%P(i)%YE - sgg%Observation(ii)%P(i)%YI + 1), 8) * &
+                                 int(max(1, sgg%Observation(ii)%P(i)%ZE - sgg%Observation(ii)%P(i)%ZI + 1), 8)
+                  bytes = bytes + 2_8 * regionVolume * 8_8
+                  datasetCount = datasetCount + 6
+               else
+                  regionVolume = int(max(1, sgg%Observation(ii)%P(i)%XE - sgg%Observation(ii)%P(i)%XI + 1), 8) * &
+                                 int(max(1, sgg%Observation(ii)%P(i)%YE - sgg%Observation(ii)%P(i)%YI + 1), 8) * &
+                                 int(max(1, sgg%Observation(ii)%P(i)%ZE - sgg%Observation(ii)%P(i)%ZI + 1), 8)
+                  bytes = bytes + regionVolume * 8_8 * 4_8
+                  datasetCount = datasetCount + 6
+               end if
+            case (MAPVTK)
+               datasetCount = datasetCount + 4
+            end select
+         end do
+      end do
+
+      bytes = bytes + int(datasetCount, 8) * datasetCache
+      if (datasetCount > 0) bytes = bytes + fileOverhead
+   end subroutine estimate_hdf5_workspace_bytes
+
+   ! Solver-side probe buffers per outputID; HDF5/transport/metadata buffers are not counted.
+   subroutine estimate_outputs_memory(bytes, counts)
+      integer(kind=8), intent(out) :: bytes(0:MTLN_PROBE_ID)
+      integer(kind=4), intent(out) :: counts(0:MTLN_PROBE_ID)
+      integer :: i, id
+
+      bytes = 0_8
+      counts = 0_4
+      if (.not. associated(outputs)) return
+      do i = 1, size(outputs)
+         id = outputs(i)%outputID
+         if (id < 0 .or. id > MTLN_PROBE_ID) cycle
+         counts(id) = counts(id) + 1_4
+         select case (id)
+         case (POINT_PROBE_ID)
+            associate (p => outputs(i)%pointProbe)
+               bytes(id) = bytes(id) + array_bytes(p%timeStep) + array_bytes(p%frequencySlice) + &
+                           array_bytes(p%auxExp_E) + array_bytes(p%auxExp_H) + array_bytes(p%valueForTime) + &
+                           array_bytes(p%incidentForTime) + array_bytes(p%valueForFreq) + &
+                           array_bytes(p%incidentForFreq) + array_bytes(p%normalizationForFreq)
+            end associate
+         case (WIRE_CURRENT_PROBE_ID)
+            associate (p => outputs(i)%wireCurrentProbe)
+               bytes(id) = bytes(id) + array_bytes(p%timeStep) + array_bytes(p%currentValues)
+            end associate
+         case (WIRE_CHARGE_PROBE_ID)
+            associate (p => outputs(i)%wireChargeProbe)
+               bytes(id) = bytes(id) + array_bytes(p%timeStep) + array_bytes(p%chargeValue)
+            end associate
+         case (BULK_PROBE_ID)
+            associate (p => outputs(i)%bulkCurrentProbe)
+               bytes(id) = bytes(id) + array_bytes(p%timeStep) + array_bytes(p%valueForTime)
+            end associate
+         case (LINE_PROBE_ID)
+            associate (p => outputs(i)%lineProbe)
+               bytes(id) = bytes(id) + array_bytes(p%timeStep) + array_bytes(p%valueForTime) + array_bytes(p%segments)
+            end associate
+         case (MOVIE_PROBE_ID)
+            associate (p => outputs(i)%movieProbe)
+               bytes(id) = bytes(id) + array_bytes(p%timeStep) + array_bytes(p%coords) + array_bytes(p%xValueForTime) + &
+                           array_bytes(p%yValueForTime) + array_bytes(p%zValueForTime)
+            end associate
+         case (FREQUENCY_SLICE_PROBE_ID)
+            associate (p => outputs(i)%frequencySliceProbe)
+               bytes(id) = bytes(id) + array_bytes(p%frequencySlice) + array_bytes(p%auxExp_E) + &
+                           array_bytes(p%auxExp_H) + array_bytes(p%coords) + array_bytes(p%tagNumber) + &
+                           array_bytes(p%mediaType) + array_bytes(p%xValueForFreq) + array_bytes(p%yValueForFreq) + &
+                           array_bytes(p%zValueForFreq) + array_bytes(p%globalCoords)
+            end associate
+         case (FAR_FIELD_PROBE_ID)
+            ! All far-field probes share the single FF accumulator in farfield_m.
+            bytes(id) = farfield_buffer_bytes()
+         case (MAPVTK_ID)
+            associate (p => outputs(i)%mapvtkOutput)
+               bytes(id) = bytes(id) + array_bytes(p%coords) + array_bytes(p%currentType) + &
+                           array_bytes(p%materialTag) + array_bytes(p%mediaType)
+            end associate
+         end select
+      end do
+#ifdef CompileWithMTLN
+      block
+         type(mtln_solver_t), pointer :: mtln_solver
+         integer :: j
+         mtln_solver => GetSolverPtr()
+         if (.not. allocated(mtln_solver%bundles)) return
+         do i = 1, size(mtln_solver%bundles)
+            if (.not. allocated(mtln_solver%bundles(i)%probes)) cycle
+            do j = 1, size(mtln_solver%bundles(i)%probes)
+               associate (p => mtln_solver%bundles(i)%probes(j))
+                  if (p%output_writer_rank < 0) cycle
+                  counts(MTLN_PROBE_ID) = counts(MTLN_PROBE_ID) + 1_4
+                  bytes(MTLN_PROBE_ID) = bytes(MTLN_PROBE_ID) + array_bytes(p%t) + array_bytes(p%val)
+               end associate
+            end do
+         end do
+      end block
+#endif
+   end subroutine estimate_outputs_memory
+
+   ! An unallocated allocatable actual argument arrives as an absent optional dummy.
+   pure integer(kind=8) function array_bytes(values)
+      class(*), intent(in), optional :: values(..)
+      array_bytes = 0_8
+      if (present(values)) array_bytes = size(values, kind=8)*storage_size(values, kind=8)/8_8
+   end function array_bytes
+
+   ! Flush period of the small and the regular probe groups, 0 when the run has no probe of that group.
+   pure subroutine flush_cadence_from_counts(counts, smallSteps, regularSteps)
+      integer(kind=4), intent(in) :: counts(0:MTLN_PROBE_ID)
+      integer, intent(out) :: smallSteps, regularSteps
+
+      smallSteps = 0
+      regularSteps = 0
+      if (any(counts([POINT_PROBE_ID, WIRE_CURRENT_PROBE_ID, WIRE_CHARGE_PROBE_ID, BULK_PROBE_ID]) > 0)) smallSteps = SMALL_PROBE_BUFFER_SIZE
+      if (any(counts([LINE_PROBE_ID, MOVIE_PROBE_ID, FREQUENCY_SLICE_PROBE_ID]) > 0)) regularSteps = outputFlushSteps_g
+   end subroutine flush_cadence_from_counts
+
+   subroutine report_outputs_memory(layoutnumber, reducedCounts)
+      integer(kind=4), intent(in) :: layoutnumber
+      integer(kind=4), intent(out), optional :: reducedCounts(0:MTLN_PROBE_ID)
+      integer(kind=8) :: bytes(0:MTLN_PROBE_ID)
+      integer(kind=4) :: counts(0:MTLN_PROBE_ID)
+      character(len=BUFSIZE) :: dubuf
+      integer :: id
+#ifdef CompileWithMPI
+      integer(kind=8) :: localBytes(0:MTLN_PROBE_ID)
+      integer(kind=4) :: localCounts(0:MTLN_PROBE_ID), ierr
+#endif
+
+      call estimate_outputs_memory(bytes, counts)
+#ifdef CompileWithMPI
+      ! shortcut: a probe split across ranks is counted once per rank, fine for sizing memory.
+      localBytes = bytes
+      localCounts = counts
+      call MPI_AllReduce(localBytes, bytes, size(bytes), MPI_INTEGER8, MPI_SUM, SUBCOMM_MPI, ierr)
+      call MPI_AllReduce(localCounts, counts, size(counts), MPI_INTEGER, MPI_SUM, SUBCOMM_MPI, ierr)
+#endif
+      call print11(layoutnumber, 'Probe buffer memory (estimate, all ranks):')
+      do id = 0, MTLN_PROBE_ID
+         if (counts(id) == 0) cycle
+         write (dubuf, '(a16,i8,a,f14.2,a)') OUTPUT_KIND_NAMES(id), counts(id), ' probes', bytes(id)/1048576.0d0, ' MB'
+         call print11(layoutnumber, dubuf)
+      end do
+      write (dubuf, '(a16,i8,a,f14.2,a)') 'total           ', sum(counts), ' probes', sum(bytes)/1048576.0d0, ' MB'
+      call print11(layoutnumber, dubuf)
+      ! Movie counts are movies x regions: one buffer per MPI rank holding part of the movie.
+      if (counts(MOVIE_PROBE_ID) > 0) call print11(layoutnumber, '  movie count = movies x regions (one per MPI rank)')
+      if (present(reducedCounts)) reducedCounts = counts
+   end subroutine report_outputs_memory
+
    subroutine remove_unused_outputs(output_list)
       implicit none
       type(solver_output_t), pointer, intent(inout) :: output_list(:)
 
-      type(solver_output_t), allocatable :: tmp(:)
+      type(solver_output_t), pointer :: compact(:)
       type(output_partition_t), allocatable :: compact_partitions(:)
       integer :: i, n, k
 
       n = count(output_list%outputID /= UNDEFINED_PROBE)
 
-      allocate (tmp(n))
+      allocate (compact(n))
       allocate (compact_partitions(n))
 
-      ! Copy valid elements
+      ! Move (never copy) the probes: a deep copy duplicates every probe buffer, which scale with the mesh
       k = 0
       do i = 1, size(output_list)
          if (output_list(i)%outputID /= UNDEFINED_PROBE) then
             k = k + 1
-            tmp(k) = output_list(i)   ! deep copy of all allocatable components
+            compact(k)%outputID = output_list(i)%outputID
+#ifdef CompileWithMPI
+            compact(k)%MPISubcomm = output_list(i)%MPISubcomm
+            compact(k)%MPIRoot = output_list(i)%MPIRoot
+#endif
+            call move_alloc(output_list(i)%pointProbe, compact(k)%pointProbe)
+            call move_alloc(output_list(i)%wireCurrentProbe, compact(k)%wireCurrentProbe)
+            call move_alloc(output_list(i)%wireChargeProbe, compact(k)%wireChargeProbe)
+            call move_alloc(output_list(i)%bulkCurrentProbe, compact(k)%bulkCurrentProbe)
+            call move_alloc(output_list(i)%lineProbe, compact(k)%lineProbe)
+            call move_alloc(output_list(i)%movieProbe, compact(k)%movieProbe)
+            call move_alloc(output_list(i)%frequencySliceProbe, compact(k)%frequencySliceProbe)
+            call move_alloc(output_list(i)%farFieldOutput, compact(k)%farFieldOutput)
+            call move_alloc(output_list(i)%mapvtkOutput, compact(k)%mapvtkOutput)
             compact_partitions(k) = outputPartitions(i)
          end if
       end do
 
-      ! Replace the saved pointer target safely
       if (associated(output_list)) deallocate (output_list)
-      allocate (output_list(n))
-      output_list = tmp
+      output_list => compact
       call move_alloc(compact_partitions, outputPartitions)
 
    end subroutine remove_unused_outputs
@@ -796,6 +1204,16 @@ contains
       integer :: i
       do i = 1, size(outputs)
          select case (outputs(i)%outputID)
+         case (POINT_PROBE_ID)
+            call close_solver_output(outputs(i)%pointProbe)
+         case (WIRE_CURRENT_PROBE_ID)
+            call close_solver_output(outputs(i)%wireCurrentProbe)
+         case (WIRE_CHARGE_PROBE_ID)
+            call close_solver_output(outputs(i)%wireChargeProbe)
+         case (BULK_PROBE_ID)
+            call close_solver_output(outputs(i)%bulkCurrentProbe)
+         case (LINE_PROBE_ID)
+            call close_solver_output(outputs(i)%lineProbe)
          case (MOVIE_PROBE_ID)
             call close_solver_output(outputs(i)%movieProbe)
          case (FREQUENCY_SLICE_PROBE_ID)
@@ -889,8 +1307,11 @@ contains
       if (observation%FreqStep <= 0.0_RKIND) then
          countValue = 1_SINGLE
       else
-         countValue = int(floor((observation%FinalFreq - observation%InitialFreq)/observation%FreqStep), &
-                     kind=SINGLE) + 1_SINGLE
+         ! FreqStep is derived from the requested count, so the quotient is an
+         ! integer up to roundoff. The tolerance keeps the count independent of
+         ! the real precision (single vs double).
+         countValue = int(floor((observation%FinalFreq - observation%InitialFreq)/observation%FreqStep &
+                     + 1.0e-4_RKIND), kind=SINGLE) + 1_SINGLE
       end if
    end function frequency_count
 

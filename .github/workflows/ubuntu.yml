@@ -16,9 +16,11 @@ jobs:
   builds-and-test:
     strategy:
       matrix: 
-        os: [ubuntu-latest]
+        # ubuntu-latest is 26.04, whose HDF5/OpenMPI modules are built with
+        # gfortran 16 and do not match the gcc 11 row. Keep 24.04.
+        os: [ubuntu-24.04]
         compiler: [
-          {name: 'intel', version: '2025.1'},
+          {name: 'intel', version: '2026.2'},
           # Match the HDF5 Fortran ABI used by the Ubuntu packages.
           {name: 'gcc', version: 11}
         ]
@@ -130,7 +132,7 @@ jobs:
         test "${{ steps.python-tests.outcome }}" = success
 
   parallel-hdf5-build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     name: ubuntu / gcc / parallel-hdf5
 
     steps:

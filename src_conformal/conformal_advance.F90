@@ -83,6 +83,9 @@ contains
         do n = 1, size(conformal_fields%faces_id_list, 2)
             id = conformal_fields%faces_id_list(direction, n)
             if (id == 0) exit
+
+            if (conformal_fields%face_owned(id)) cycle
+
             c = conformal_fields%faces(id)%cell
             i = c(1); j = c(2); k = c(3)
             med = sggMed(i, j, k)

@@ -18,6 +18,8 @@ if (SEMBA_FDTD_ENABLE_SMBJSON)
     add_subdirectory(utils)
     add_subdirectory(smbjson)
     set(SMBJSON_TESTS_LIBRARY smbjson_tests)
+    add_subdirectory(lorentz)
+    set(LORENTZ_TESTS_LIBRARY lorentz_tests)
     add_subdirectory(unit/rotate)
     set(ROTATE_TESTS_LIBRARY rotate_tests)
     add_subdirectory(unit/output)
@@ -29,6 +31,9 @@ endif()
 
 if(SEMBA_FDTD_ENABLE_MPI)
     add_subdirectory(mpi/output)
+    add_subdirectory(mpi/sync)
+    add_subdirectory(mpi/memory)
+    add_subdirectory(mpi/conformal)
 endif()
 
 add_subdirectory(conformal)
@@ -39,6 +44,12 @@ set(BORDER_TESTS_LIBRARY border_tests)
 
 add_subdirectory(unit/preprocess)
 set(PREPROCESS_TESTS_LIBRARY preprocess_tests)
+
+add_subdirectory(unit/report)
+set(REPORT_TESTS_LIBRARY report_tests)
+
+add_subdirectory(unit/memory)
+set(MEMORY_TESTS_LIBRARY memory_tests)
 
 add_subdirectory(healer)
 set(HEALER_TESTS_LIBRARY healer_tests)
@@ -53,9 +64,12 @@ add_executable(fdtd_tests
 target_link_libraries(fdtd_tests
     ${MTLN_TESTS_LIBRARY}
     ${SMBJSON_TESTS_LIBRARY}
+    ${LORENTZ_TESTS_LIBRARY}
     ${CONFORMAL_TESTS_LIBRARY}
     ${BORDER_TESTS_LIBRARY}
     ${PREPROCESS_TESTS_LIBRARY}
+    ${REPORT_TESTS_LIBRARY}
+    ${MEMORY_TESTS_LIBRARY}
     ${ROTATE_TESTS_LIBRARY}
     ${OUTPUT_TESTS_LIBRARY}
     ${VTK_API_TESTS_LIBRARY}
