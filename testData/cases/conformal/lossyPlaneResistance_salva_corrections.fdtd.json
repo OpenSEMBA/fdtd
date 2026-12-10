@@ -97,37 +97,37 @@
   "sources": [
     { "name": "Generator",
       "type": "generator",
-      "magnitudeFile": "gauss.exc",
+      "magnitudeFile": "gauss_20ns.exc",
       "elementIds": [2],
       "field": "voltage"
     },
     { "name": "Generator1",
       "type": "generator",
-      "magnitudeFile": "gauss.exc",
+      "magnitudeFile": "gauss_20ns.exc",
       "elementIds": [16],
       "field": "voltage"
     },
     { "name": "Generator2",
       "type": "generator",
-      "magnitudeFile": "gauss.exc",
+      "magnitudeFile": "gauss_20ns.exc",
       "elementIds": [17],
       "field": "voltage"
     },
     { "name": "Generator3",
       "type": "generator",
-      "magnitudeFile": "gauss.exc",
+      "magnitudeFile": "gauss_20ns.exc",
       "elementIds": [18],
       "field": "voltage"
     },
     { "name": "Generator4",
       "type": "generator",
-      "magnitudeFile": "gauss.exc",
+      "magnitudeFile": "gauss_20ns.exc",
       "elementIds": [19],
       "field": "voltage"
     },
     { "name": "Generator5",
       "type": "generator",
-      "magnitudeFile": "gauss.exc",
+      "magnitudeFile": "gauss_20ns.exc",
       "elementIds": [20],
       "field": "voltage"
     }
