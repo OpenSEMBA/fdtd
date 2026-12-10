@@ -5936,8 +5936,8 @@ contains
             do k = 1, conformal_media%edge_media(j)%size
                cell(:) = conformal_media%edge_media(j)%edges(k)%cell(:)
                direction = conformal_media%edge_media(j)%edges(k)%direction
-               if (edgeInMediaArray(media, direction, cell) .and. edgeInLocalAlloc(direction, cell) .and. .not. (is_sgbc)) &
-                  accepted_edges = accepted_edges + 1
+               accept_edge(k) = edgeInMediaArray(media, direction, cell) .and. edgeInLocalAlloc(direction, cell) .and. .not. (is_sgbc)
+               if (accept_edge(k)) accepted_edges = accepted_edges + 1
             end do
             allocate(combined_edges(previous_edges + accepted_edges))
             if (previous_edges > 0) combined_edges(1:previous_edges) = sgg%Med(edge_media)%ConformalEdge
