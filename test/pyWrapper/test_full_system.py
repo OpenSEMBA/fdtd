@@ -2323,6 +2323,9 @@ def test_conformal_surface_midcell_reflection(tmp_path, normal_axis, propagation
             position = coordinate['relativePosition']
             coordinate['relativePosition'] = [position[index] for index in permutation]
         for element in solver['mesh']['elements']:
+            for coordinate in element.get('coordinates', []):
+                position = coordinate['relativePosition']
+                coordinate['relativePosition'] = [position[index] for index in permutation]
             for interval in element.get('intervals', []):
                 interval[0] = [interval[0][index] for index in permutation]
                 interval[1] = [interval[1][index] for index in permutation]
@@ -2508,6 +2511,9 @@ def test_conformal_sgbc_axes_directions_and_winding(
             position = coordinate['relativePosition']
             coordinate['relativePosition'] = [position[i] for i in permutation]
         for element in solver['mesh']['elements']:
+            for coordinate in element.get('coordinates', []):
+                position = coordinate['relativePosition']
+                coordinate['relativePosition'] = [position[i] for i in permutation]
             for interval in element.get('intervals', []):
                 interval[0] = [interval[0][i] for i in permutation]
                 interval[1] = [interval[1][i] for i in permutation]
