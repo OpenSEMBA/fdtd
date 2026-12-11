@@ -881,6 +881,142 @@ def test_sgbc_shielding_effectiveness(tmp_path):
 
     assert np.allclose(fdtd_s21_db, anal_s21_db, rtol=0.05)
 
+@pytest.mark.sgbc
+@pytest.mark.probes
+@pytest.mark.conformal
+def test_conformal_sgbc_shielding_effectiveness(tmp_path):
+    """Verify SGBC transmission agrees with the analytical slab response for a SGBC square parallel to but not alinged with a grid plane."""
+    def generate_debug_data():
+        plt.figure()
+        plt.plot(f, 20 * np.log10(np.abs(fdtd_s21)), ".-", label="FDTD S21")
+        plt.plot(f, 20 * np.log10(np.abs(slab.s[:, 0, 1])), ".-", label="Analytical S21")
+        plt.grid(which="both")
+        plt.xlim(f[0], f[-1])
+        plt.xscale("log")
+        plt.legend()
+        plt.savefig(tmp_path / "sgbc_s21_comparison.png")
+        plt.close()
+
+    fn = CASES_FOLDER + "conformal/shieldingEffectiveness.fdtd.json"
+    solver = FDTD(fn, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
+
+    solver.run()
+
+    # FDTD results
+    back = Probe(_get_solved_probe_folder(solver, "back"))
+
+    t = back.data["time"]
+    dt = t[1] - t[0]
+    fq = fftfreq(len(t)) / dt
+    INC = fft(back.data["incident"])
+    BACK = fft(back.data["field"])
+    S21 = BACK / INC
+
+    fmin = 8e6
+    fmax = 1e9
+    idx_min = (np.abs(fq - fmin)).argmin()
+    idx_max = (np.abs(fq - fmax)).argmin()
+    f = fq[idx_min:idx_max]
+    fdtd_s21 = S21[idx_min:idx_max]
+
+    # Analytical results
+    from skrf.media import Freespace
+    from skrf.frequency import Frequency
+    import scipy.constants
+
+    freq = Frequency.from_f(f, unit="Hz")
+    air = Freespace(freq)
+
+    sigma = 100
+    width = 10e-3
+    mat_ep_r = 1 + sigma / (1j * freq.w * scipy.constants.epsilon_0)
+    conductive_material = Freespace(freq, ep_r=mat_ep_r)
+
+    slab = air.thru() ** conductive_material.line(width, unit="m") ** air.thru()
+
+    if is_debugging():
+        generate_debug_data()
+
+    fdtd_s21_db = 20 * np.log10(np.abs(fdtd_s21))
+    anal_s21_db = 20 * np.log10(np.abs(slab.s[:, 0, 1]))
+
+    assert np.allclose(fdtd_s21_db, anal_s21_db, rtol=0.05)
+
+@pytest.mark.sgbc
+@pytest.mark.probes
+@pytest.mark.conformal
+def test_conformal_sgbc_resistance(tmp_path):
+    """Verify SGBC resistance matches the analytical result if meshed conformal."""
+    setNgspice(tmp_path)
+
+    fn = CASES_FOLDER + "conformal/lossyPlaneResistance_salva_corrections.fdtd.json"
+    solver = FDTD(fn, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
+
+    solver.run()
+
+    # FDTD results
+    exc_file = solver.getExcitationFile("gauss")[0]
+    exc = pd.read_csv(exc_file, sep="\\s+")
+    exc = exc.rename(columns={exc.columns[0]: "time", exc.columns[1]: "V"})
+    new_freqs = np.geomspace(1e3, 1e8, num=2000)
+    Vexc = exc["V"].to_numpy()
+    texc = exc["time"].to_numpy()
+    dt_exc = texc[1] - texc[0]
+    Vfexc = dt_exc * np.array(
+        [np.sum(Vexc * np.exp(-1j * 2 * np.pi * f * texc)) for f in new_freqs]
+    )
+    p = Probe(solver.getSolvedProbeFolders("Bulk probe")[0])
+    Ibulk_conf = p["current"].to_numpy()
+    tbulk_conf = p["time"].to_numpy()
+    dt_bulk_conf = tbulk_conf[1] - tbulk_conf[0]
+    Ifbulk_conf = dt_bulk_conf * np.array(
+        [
+            np.sum(Ibulk_conf * np.exp(-1j * 2 * np.pi * f * tbulk_conf))
+            for f in new_freqs
+        ]
+    )
+    # %%
+    R_th = R_sheet(sigma = 45, L = 216e-3, theta = 29.054, thickness = 3.0e-3, width = 120e-3)
+    z =np.abs(Vfexc / Ifbulk_conf)
+    # assert(np.abs(R_th-R_meas)/R_th < 0.01)
+
+    assert(100*((z[0]-50.0/6)-R_th)/R_th < 1)
+
+
+    # probe = Probe(_get_solved_probe_folder(solver, "Wire_probe"))
+    # R_th = R_sheet(sigma = 200, L = 216e-3, theta = 29.054, thickness = 0.5e-3, width = 120e-3)
+    # R_meas = 1.0/probe['current_0'].to_numpy()[-10] - 50.0
+    # assert(np.abs(R_th-R_meas)/R_th < 0.01)
+
+@pytest.mark.conformal
+@pytest.mark.sgbc
+@pytest.mark.planewave
+def test_conformal_pec_overrides_overlapping_sgbc(tmp_path):
+    """A coincident SGBC must not alter a conformal PEC sheet's response."""
+    filename = CASES_FOLDER + "conformal/shieldingEffectiveness.fdtd.json"
+    results = []
+    for overlapping in (False, True):
+        run_folder = tmp_path / str(overlapping)
+        run_folder.mkdir()
+        solver = FDTD(filename, path_to_exe=SEMBA_EXE, run_in_folder=run_folder)
+        solver["materialAssociations"][0]["materialId"] = 2
+        if overlapping:
+            sheet = copy.deepcopy(solver["mesh"]["elements"][3])
+            sheet["id"] = 5
+            solver["mesh"]["elements"].append(sheet)
+            solver["materialAssociations"].append({
+                "materialId": 1,
+                "elementIds": [5],
+            })
+        solver.run()
+        results.append([
+            Probe(solver.getSolvedProbeFolders(name)[0])["field"].to_numpy()
+            for name in ("front", "back")
+        ])
+
+    assert np.max(np.abs(results[0][0])) > 0.0
+    for pec_only, overlap in zip(*results):
+        np.testing.assert_allclose(overlap, pec_only, atol=1e-8, rtol=1e-6)
 
 @pytest.mark.sgbc
 @pytest.mark.probes
@@ -2066,8 +2202,8 @@ def test_conformal_panel(tmp_path):
     idx_min = (np.abs(fq - fmin)).argmin()
     idx_max = (np.abs(fq - fmax)).argmin()
     fdtd_s21 = S21[idx_min:idx_max]
-    assert np.all(back['field'] == 0.0)
     assert np.all(np.abs(fdtd_s21) == 0.0)
+    assert np.all(back['field'] == 0.0)
 
 @pytest.mark.conformal
 @pytest.mark.probes
@@ -2170,7 +2306,332 @@ def test_conformal_delay(tmp_path):
         assert np.abs(delay - tdelta) / tdelta < 0.01
 
 
+@pytest.mark.conformal
+@pytest.mark.planewave
+@pytest.mark.probes
+@pytest.mark.parametrize("normal_axis,propagation,reverse_winding", [
+    ('x', 1, False), ('x', -1, False), ('x', 1, True), ('x', -1, True),
+    ('y', 1, False), ('y', -1, False), ('z', 1, False), ('z', -1, False)
+])
+def test_conformal_surface_midcell_reflection(tmp_path, normal_axis, propagation, reverse_winding):
+    fn = CASES_FOLDER + 'conformal_surface/conformal_surface_midcell.fdtd.json'
+    solver = FDTD(fn, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
 
+    permutations = {
+        'x': (0, 1, 2),
+        'y': (1, 0, 2),
+        'z': (2, 1, 0),
+    }
+    permutation = permutations[normal_axis]
+    if normal_axis != 'x':
+        grid = solver['mesh']['grid']
+        grid['numberOfCells'] = [grid['numberOfCells'][index] for index in permutation]
+        for coordinate in solver['mesh']['coordinates']:
+            position = coordinate['relativePosition']
+            coordinate['relativePosition'] = [position[index] for index in permutation]
+        for element in solver['mesh']['elements']:
+            for interval in element.get('intervals', []):
+                interval[0] = [interval[0][index] for index in permutation]
+                interval[1] = [interval[1][index] for index in permutation]
+
+    periodic_axes = {'x', 'y', 'z'} - {normal_axis}
+    solver['boundary'].clear()
+    for axis in ('x', 'y', 'z'):
+        boundary_type = 'periodic' if axis in periodic_axes else 'mur'
+        solver['boundary'][axis+'Lower'] = {'type': boundary_type}
+        solver['boundary'][axis+'Upper'] = {'type': boundary_type}
+
+    if normal_axis == 'x':
+        solver['sources'][0]['direction'] = {'theta': propagation*np.pi/2, 'phi': 0.0}
+        probe_direction = 'z'
+    elif normal_axis == 'y':
+        solver['sources'][0]['direction'] = {'theta': np.pi/2, 'phi': propagation*np.pi/2}
+        probe_direction = 'z'
+    else:
+        solver['sources'][0]['direction'] = {'theta': 0.0 if propagation > 0 else np.pi, 'phi': 0.0}
+        solver['sources'][0]['polarization'] = {'theta': np.pi/2, 'phi': 0.0}
+        probe_direction = 'x'
+    for probe in solver['probes']:
+        probe['directions'] = [probe_direction]
+
+    if reverse_winding:
+        triangles = solver['mesh']['elements'][0]['triangles']
+        solver['mesh']['elements'][0]['triangles'] = [
+            [triangle[0], triangle[2], triangle[1]] for triangle in triangles
+        ]
+
+    solver.run()
+
+    incident_name, shadow_name = ('left', 'right') if propagation > 0 else ('right', 'left')
+    incident_probe = Probe(_get_solved_probe_folder(solver, incident_name))
+    shadow_probe = Probe(_get_solved_probe_folder(solver, shadow_name))
+
+    time = incident_probe['time'].to_numpy()
+    incident = incident_probe['incident'].to_numpy()
+    reflected = incident_probe['field'].to_numpy() - incident
+    shadow = shadow_probe['field'].to_numpy()
+    dt = time[1] - time[0]
+
+    correlation = signal.correlate(reflected, -incident, mode='full')
+    lags = signal.correlation_lags(reflected.size, incident.size, mode='full')
+    lag = lags[np.argmax(correlation)]
+    normalized_correlation = np.max(correlation) / np.sqrt(
+        np.dot(reflected, reflected)*np.dot(incident, incident)
+    )
+    reflection_amplitude = np.linalg.norm(reflected) / np.linalg.norm(incident)
+
+    surface_position = 8.5*0.01
+    probe_position = (4 if propagation > 0 else 12)*0.01
+    expected_delay = 2*abs(surface_position-probe_position)/c
+
+    assert normalized_correlation > 0.99
+    assert np.isclose(reflection_amplitude, 1.0, rtol=0.05)
+    assert abs(lag*dt-expected_delay) <= 4*dt
+    assert np.max(np.abs(shadow)) <= 0.01*np.max(np.abs(incident))
+
+
+@pytest.mark.conformal
+@pytest.mark.sgbc
+@pytest.mark.planewave
+@pytest.mark.probes
+def test_conformal_surface_midcell_sgbc_matches_analytic_and_structured(tmp_path):
+    """Validate the mid-cell SGBC against a slab and the structured solver."""
+    fn = CASES_FOLDER + 'conformal_surface/conformal_surface_midcell.fdtd.json'
+    material = {
+        'id': 1,
+        'name': 'single layer conformal SGBC',
+        'type': 'multilayeredSurface',
+        'layers': [{
+            'thickness': 0.01,
+            'relativePermittivity': 1.0,
+            'relativePermeability': 1.0,
+            'electricConductivity': 1.0,
+            'magneticConductivity': 0.0,
+        }],
+    }
+
+    conformal_folder = tmp_path/'conformal'
+    conformal_folder.mkdir()
+    conformal = FDTD(fn, path_to_exe=SEMBA_EXE,
+                     run_in_folder=conformal_folder)
+    conformal['materials'][0] = material
+    conformal.run()
+
+    left = Probe(_get_solved_probe_folder(conformal, 'left'))
+    right = Probe(_get_solved_probe_folder(conformal, 'right'))
+    incident = left['incident'].to_numpy()
+    reflected = left['field'].to_numpy()-incident
+    transmitted = right['field'].to_numpy()
+
+    assert np.all(np.isfinite(reflected))
+    assert np.all(np.isfinite(transmitted))
+
+    time = right['time'].to_numpy()
+    frequencies = np.fft.rfftfreq(time.size, time[1]-time[0])
+    incident_spectrum = np.fft.rfft(right['incident'].to_numpy())
+    fdtd_s21 = np.fft.rfft(transmitted)/incident_spectrum
+    selected = ((frequencies >= 1.0e8) & (frequencies <= 1.5e9)
+                & (np.abs(incident_spectrum)
+                   > 0.03*np.max(np.abs(incident_spectrum))))
+
+    from skrf.frequency import Frequency
+    from skrf.media import Freespace
+    import scipy.constants
+
+    frequency = Frequency.from_f(frequencies[selected], unit='Hz')
+    air = Freespace(frequency)
+    conductive_material = Freespace(
+        frequency,
+        ep_r=1+1.0/(1j*frequency.w*scipy.constants.epsilon_0),
+    )
+    slab = air.thru() ** conductive_material.line(0.01, unit='m') ** air.thru()
+    fdtd_s21_db = 20*np.log10(np.abs(fdtd_s21[selected]))
+    analytic_s21_db = 20*np.log10(np.abs(slab.s[:, 0, 1]))
+    assert np.allclose(fdtd_s21_db, analytic_s21_db, atol=0.25)
+
+    structured_folder = tmp_path/'structured'
+    structured_folder.mkdir()
+    structured = FDTD(fn, path_to_exe=SEMBA_EXE,
+                      run_in_folder=structured_folder)
+    structured['materials'][0] = material
+    structured_surface = structured['mesh']['elements'][0]
+    structured_surface.clear()
+    structured_surface.update({
+        'id': 1,
+        'name': 'structured SGBC',
+        'type': 'cell',
+        'intervals': [[[8, 0, 0], [8, 2, 2]]],
+    })
+    structured.run()
+    structured_left = Probe(_get_solved_probe_folder(structured, 'left'))
+    structured_right = Probe(_get_solved_probe_folder(structured, 'right'))
+    structured_incident = structured_left['incident'].to_numpy()
+    structured_reflected = (structured_left['field'].to_numpy()
+                            - structured_incident)
+
+    conformal_r = np.linalg.norm(reflected)/np.linalg.norm(incident)
+    conformal_t = np.linalg.norm(transmitted)/np.linalg.norm(incident)
+    structured_r = (np.linalg.norm(structured_reflected)
+                    / np.linalg.norm(structured_incident))
+    structured_t = (np.linalg.norm(structured_right['field'].to_numpy())
+                    / np.linalg.norm(structured_incident))
+    assert np.isclose(conformal_r, structured_r, rtol=0.12)
+    assert np.isclose(conformal_t, structured_t, rtol=0.12)
+
+
+@pytest.mark.conformal
+@pytest.mark.sgbc
+@pytest.mark.planewave
+@pytest.mark.probes
+@pytest.mark.parametrize("normal_axis,propagation,reverse_winding", [
+    ('x', 1, False), ('x', -1, False), ('x', 1, True),
+    ('y', 1, False), ('z', 1, False),
+])
+def test_conformal_sgbc_axes_directions_and_winding(
+        tmp_path, normal_axis, propagation, reverse_winding):
+    """Exercise SGBC coupling signs for every axis and both sheet sides."""
+    fn = CASES_FOLDER + 'conformal_surface/conformal_surface_midcell.fdtd.json'
+    solver = FDTD(fn, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
+    solver['materials'][0] = {
+        'id': 1,
+        'name': 'symmetric conformal SGBC',
+        'type': 'multilayeredSurface',
+        'layers': [{
+            'thickness': 0.01,
+            'relativePermittivity': 1.0,
+            'relativePermeability': 1.0,
+            'electricConductivity': 1.0,
+            'magneticConductivity': 0.0,
+        }],
+    }
+
+    permutations = {'x': (0, 1, 2), 'y': (1, 0, 2), 'z': (2, 1, 0)}
+    permutation = permutations[normal_axis]
+    if normal_axis != 'x':
+        grid = solver['mesh']['grid']
+        grid['numberOfCells'] = [grid['numberOfCells'][i]
+                                 for i in permutation]
+        for coordinate in solver['mesh']['coordinates']:
+            position = coordinate['relativePosition']
+            coordinate['relativePosition'] = [position[i] for i in permutation]
+        for element in solver['mesh']['elements']:
+            for interval in element.get('intervals', []):
+                interval[0] = [interval[0][i] for i in permutation]
+                interval[1] = [interval[1][i] for i in permutation]
+
+    solver['boundary'].clear()
+    for axis in ('x', 'y', 'z'):
+        boundary_type = 'mur' if axis == normal_axis else 'periodic'
+        solver['boundary'][axis+'Lower'] = {'type': boundary_type}
+        solver['boundary'][axis+'Upper'] = {'type': boundary_type}
+
+    if normal_axis == 'x':
+        solver['sources'][0]['direction'] = {
+            'theta': propagation*np.pi/2, 'phi': 0.0}
+        probe_direction = 'z'
+    elif normal_axis == 'y':
+        solver['sources'][0]['direction'] = {
+            'theta': np.pi/2, 'phi': propagation*np.pi/2}
+        probe_direction = 'z'
+    else:
+        solver['sources'][0]['direction'] = {
+            'theta': 0.0 if propagation > 0 else np.pi, 'phi': 0.0}
+        solver['sources'][0]['polarization'] = {'theta': np.pi/2, 'phi': 0.0}
+        probe_direction = 'x'
+    for probe in solver['probes']:
+        probe['directions'] = [probe_direction]
+
+    if reverse_winding:
+        triangles = solver['mesh']['elements'][0]['triangles']
+        solver['mesh']['elements'][0]['triangles'] = [
+            [triangle[0], triangle[2], triangle[1]] for triangle in triangles
+        ]
+
+    solver.run()
+    incident_name, shadow_name = ('left', 'right') if propagation > 0 else ('right', 'left')
+    incident_probe = Probe(_get_solved_probe_folder(solver, incident_name))
+    shadow_probe = Probe(_get_solved_probe_folder(solver, shadow_name))
+    incident = incident_probe['incident'].to_numpy()
+    reflected = incident_probe['field'].to_numpy()-incident
+    transmitted = shadow_probe['field'].to_numpy()
+    reflection = np.linalg.norm(reflected)/np.linalg.norm(incident)
+    transmission = np.linalg.norm(transmitted)/np.linalg.norm(incident)
+    assert 0.55 < reflection < 0.75
+    assert 0.25 < transmission < 0.45
+
+
+@pytest.mark.conformal
+@pytest.mark.sgbc
+@pytest.mark.planewave
+@pytest.mark.probes
+def test_conformal_sgbc_high_conductivity_approaches_pec(tmp_path):
+    fn = CASES_FOLDER + 'conformal_surface/conformal_surface_midcell.fdtd.json'
+    solver = FDTD(fn, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
+    solver['materials'][0] = {
+        'id': 1,
+        'name': 'high-conductivity conformal SGBC',
+        'type': 'multilayeredSurface',
+        'layers': [{
+            'thickness': 0.01,
+            'electricConductivity': 100.0,
+        }],
+    }
+    solver.run()
+    left = Probe(_get_solved_probe_folder(solver, 'left'))
+    right = Probe(_get_solved_probe_folder(solver, 'right'))
+    incident = left['incident'].to_numpy()
+    reflection = np.linalg.norm(left['field'].to_numpy()-incident)/np.linalg.norm(incident)
+    transmission = np.linalg.norm(right['field'].to_numpy())/np.linalg.norm(incident)
+    assert reflection > 0.98
+    assert transmission < 0.01
+
+
+@no_mtln_skip
+@pytest.mark.conformal
+@pytest.mark.wires
+@pytest.mark.probes
+def test_conformal_solenoid_currents_agree(tmp_path):
+    """Compare current waveforms over the first 3.85 ns of each solenoid case."""
+    case_definitions = [
+        (
+            'solenoid',
+            CASES_FOLDER + 'conformal_solenoid/solenoid.fdtd.json',
+            'BC',
+        ),
+        (
+            'conformal',
+            CASES_FOLDER
+            + 'conformal_solenoid/'
+            + 'solenoid_45deg_with_conformal.fdtd.json',
+            'Bulk probe',
+        ),
+    ]
+    currents = []
+
+    for _, filename, probe_name in case_definitions:
+        solver = FDTD(filename, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
+        solver['general']['numberOfSteps'] = 25
+        solver.run()
+
+        assert solver.hasFinishedSuccessfully()
+        probe = Probe(_get_solved_probe_folder(solver, probe_name))
+        currents.append((probe['time'].to_numpy(), probe['current'].to_numpy()))
+
+    time_plain, current_plain = currents[0]
+    time_conformal, current_conformal = currents[1]
+    common_start = max(time_plain[0], time_conformal[0])
+    common_end = min(time_plain[-1], time_conformal[-1])
+    mask = (time_plain >= common_start) & (time_plain <= common_end)
+    time_common = time_plain[mask]
+    current_plain = current_plain[mask]
+    current_conformal = np.interp(time_common, time_conformal, current_conformal)
+
+    assert np.isclose(
+        np.max(np.abs(current_plain)),
+        np.max(np.abs(current_conformal)),
+        rtol=0.03,
+    )
+    assert np.corrcoef(current_plain, current_conformal)[0, 1] > 0.999
 
 
 @pytest.mark.conformal

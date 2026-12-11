@@ -1,12 +1,12 @@
-module conformal_m
+module conformal_media_m
 
    use Report_m, only: log_msg, LOG_ERROR
    use geometry_m
    use cell_map_m
    use NFDETypes_m, only: ConformalPECRegions_t, ConformalPECElements_t, ConformalMedia_t, &
-                        edge_t, face_t, &
+                        edge_t, face_t, intersect_t, SGBCMaterialProfile_t, &
                         conformal_face_media_t, conformal_edge_media_t, rkind
-   use FDETYPES_m, only: XYZlimit_t, IHX, IHY, IHZ
+   use FDETYPES_m, only: XYZlimit_t, IHX, IHY, IHZ, steps_t
 
    real(kind=rkind), parameter :: EDGE_RATIO_EQ_TOLERANCE = 1e-5
    real(kind=rkind), parameter :: FACE_RATIO_EQ_TOLERANCE = 1e-3
@@ -36,12 +36,14 @@ contains
       end do
    end function
 
-   subroutine buildConformalMedia(conformalRegs, volumes, surfaces, global_alloc)
+   subroutine buildConformalMedia(conformalRegs, volumes, surfaces, sgbc_surfaces, global_alloc, steps)
       ! global_alloc must be the allocation of the whole (unsplit) domain, never a rank-local one,
       ! so that volume bounding boxes are identical on every MPI rank.
       type(ConformalPECRegions_t), pointer, intent(in) :: conformalRegs
       type(ConformalMedia_t), allocatable, dimension(:), intent(inout) :: volumes, surfaces
+      type(ConformalMedia_t), allocatable, dimension(:), optional, intent(inout) :: sgbc_surfaces
       type(XYZlimit_t), dimension(1:6), intent(in) :: global_alloc
+      type(steps_t), intent(in) :: steps
       if (associated(conformalRegs%volumes)) then
          volumes = buildMedia(conformalRegs%volumes, BODY_TYPE_VOLUME, global_alloc)
       else
@@ -51,6 +53,13 @@ contains
          surfaces = buildSurfaceMedia(conformalRegs%surfaces, BODY_TYPE_SURFACE)
       else
          allocate(surfaces(0))
+      end if
+      if (present(sgbc_surfaces)) then
+         if (associated(conformalRegs%sgbc_surfaces)) then
+            sgbc_surfaces = buildSGBCSurfaceMedia(conformalRegs%sgbc_surfaces, BODY_TYPE_SURFACE, steps)
+         else
+            allocate(sgbc_surfaces(0))
+         end if
       end if
    end subroutine
 
@@ -70,49 +79,30 @@ contains
       end do
    end function buildSurfaceMedia
 
-   ! function buildSGBCSurfaceMedia(elements) result(res)
-   !    type(ConformalPECElements_t), dimension(:), pointer, intent(in) :: elements
-   !    type(ConformalMedia_t), dimension(:), allocatable :: res
-   !    type(side_t), dimension(:), allocatable :: local_sides
-   !    real(kind=rkind), dimension(3) :: oriented_normal
-   !    integer :: i, j, k, side_index, split_direction
+   function buildSGBCSurfaceMedia(elements, body_type, steps) result(res)
+      type(ConformalPECElements_t), dimension(:), pointer, intent(in) :: elements
+      integer(kind=4), optional :: body_type
+      integer(kind=4) :: b
+      type(steps_t), intent(in), optional :: steps
+      type(steps_t) :: s
+      type(ConformalMedia_t), dimension(:), allocatable :: res
+      type(side_t), dimension(:), allocatable :: local_sides
+      real(kind=rkind), dimension(3) :: oriented_normal
+      integer :: i, j, k, side_index, split_direction
 
-   !    allocate(res(size(elements)))
-   !    do i = 1, size(elements)
-   !       ! SGBC layer ordering is defined by user winding, so unlike PEC closed
-   !       ! surfaces this path must not canonicalize triangle orientation.
-   !       res(i) = buildMediaFromElement(elements(i))
-   !       res(i)%is_sgbc = .true.
-   !       res(i)%sgbc_profile = elements(i)%sgbc_profile
-   !       block
-   !          type(cell_map_t) :: cell_map
-   !          call buildCellMap(cell_map, elements(i))
-   !          do j = 1, res(i)%n_faces_media
-   !             do k = 1, res(i)%face_media(j)%size
-   !                split_direction = res(i)%face_media(j)%faces(k)%split_direction
-   !                local_sides = cell_map%getSidesInCell(res(i)%face_media(j)%faces(k)%cell)
-   !                oriented_normal = 0.0_RKIND
-   !                do side_index = 1, size(local_sides)
-   !                   oriented_normal = oriented_normal+local_sides(side_index)%normal
-   !                end do
-   !                if (.not. res(i)%face_media(j)%faces(k)%is_two_sided .or. split_direction == 0 .or. &
-   !                    res(i)%face_media(j)%faces(k)%lower_fraction <= TOPOLOGY_TOLERANCE .or. &
-   !                    res(i)%face_media(j)%faces(k)%lower_fraction >= 1.0_RKIND-TOPOLOGY_TOLERANCE) then
-   !                   call WarnErrReport('Conformal SGBC geometry must split each affected magnetic face into two subfaces.', .true.)
-   !                   res(i)%face_media(j)%faces(k)%surface_normal_sign = 0
-   !                else if (abs(oriented_normal(split_direction)) <= TOPOLOGY_TOLERANCE) then
-   !                   call WarnErrReport('Conformal SGBC triangle winding does not define an unambiguous layer direction.', .true.)
-   !                   res(i)%face_media(j)%faces(k)%surface_normal_sign = 0
-   !                else if (oriented_normal(split_direction) > 0.0_RKIND) then
-   !                   res(i)%face_media(j)%faces(k)%surface_normal_sign = 1
-   !                else
-   !                   res(i)%face_media(j)%faces(k)%surface_normal_sign = -1
-   !                end if
-   !             end do
-   !          end do
-   !       end block
-   !    end do
-   ! end function buildSGBCSurfaceMedia
+      b = BODY_TYPE_UNDEFINED
+      if (present(body_type)) b = body_type
+      if (present(steps)) s = steps
+
+      allocate(res(size(elements)))
+      do i = 1, size(elements)
+         ! SGBC layer ordering is defined by user winding, so unlike PEC closed
+         ! surfaces this path must not canonicalize triangle orientation.
+         res(i) = buildMediaFromElement(element=elements(i), body_type=body_type, profile=elements(i)%sgbc_profile, steps=steps)
+         res(i)%sgbc_profile = elements(i)%sgbc_profile
+         res(i)%is_sgbc = .true.
+      end do
+   end function buildSGBCSurfaceMedia
 
    subroutine validateConformalSurface(element, is_valid, message)
       type(ConformalPECElements_t), intent(in) :: element
@@ -866,10 +856,12 @@ contains
       bbox%ZE = -alloc(IHZ)%ZE
    end subroutine
 
-   function buildMediaFromElement(element, body_type, alloc) result(res)
+   function buildMediaFromElement(element, body_type, alloc, profile, steps) result(res)
       type(ConformalPECElements_t), intent(in) :: element
       integer(kind=4), optional :: body_type
       type(XYZlimit_t), dimension(1:6), optional :: alloc
+      type(SGBCMaterialProfile_t), intent(in), optional :: profile
+      type(steps_t), intent(in), optional :: steps
       integer(kind=4) :: b
       type(ConformalMedia_t) :: res
 
@@ -887,6 +879,10 @@ contains
             call buildBoundingBox(cell_map, res%bbox)
       end if
       call fillElements(cell_map, faces, edges)
+      ! if (present(profile) .and. present(steps)) then 
+      !    call correctSGBCFaceRatio(faces,profile,steps)
+      !    call correctSGBCEdgeRatio(edges,profile,steps)
+      ! end if
       call addNewRatios(edges, faces, edge_ratios, face_ratios)
       res%edge_media => addEdgeMedia(edges, edge_ratios)
       res%face_media => addFaceMedia(faces, face_ratios)
@@ -897,6 +893,64 @@ contains
       res%time_step_scale_factor = computeTimeStepScalingFactor(res%edge_media, res%face_media)
       res%tag = element%tag
    end function
+
+   subroutine correctSGBCFaceRatio(faces, profile, steps)
+      type(face_t), dimension(:), intent(inout) :: faces
+      type(SGBCMaterialProfile_t), intent(in):: profile
+      type(steps_t), intent(in):: steps
+      integer :: i, layer, cell(3)
+      real(kind=rkind) :: th, l, area
+      th = 0
+      do layer = 1, size(profile%thickness) 
+         th = th + profile%thickness(layer)
+      end do
+      do i = 1, size(faces)
+
+         if (faces(i)%ratio < FACE_RATIO_EQ_TOLERANCE) cycle
+         cell = faces(i)%cell
+         l = faces(i)%intersect%compute_length([steps%dx(cell(1)),steps%dy(cell(2)),steps%dz(cell(3))])
+         select case(faces(i)%direction)
+         case(FACE_X); area = steps%dy(cell(2))*steps%dz(cell(3))
+         case(FACE_Y); area = steps%dx(cell(1))*steps%dz(cell(3))
+         case(FACE_Z); area = steps%dx(cell(1))*steps%dy(cell(2))
+         end select
+         if ((faces(i)%ratio  - 0.5*l*th/area ) > 0.0) then 
+            faces(i)%ratio =  faces(i)%ratio - 0.5*l*th/area
+            faces(i)%intersect%area_ratio = l*th/area
+            ! error stop 'ratio < 0'
+         end if
+         ! if (faces(i)%ratio < 0) faces(i)%ratio == 0
+         ! faces(i)%ratio = faces(i)%ratio*(0.88**2)
+      end do
+   end subroutine
+
+   subroutine correctSGBCEdgeRatio(edges, profile, steps)
+      type(edge_t), dimension(:), intent(inout) :: edges
+      type(SGBCMaterialProfile_t), intent(in):: profile
+      type(steps_t), intent(in):: steps
+      integer :: i, layer, cell(3)
+      real(kind=rkind) :: th, step
+      th = 0
+      do layer = 1, size(profile%thickness) 
+         th = th + profile%thickness(layer)
+      end do
+      do i = 1, size(edges)
+
+         if (edges(i)%ratio < EDGE_RATIO_EQ_TOLERANCE) cycle
+         cell = edges(i)%cell
+         select case(edges(i)%direction)
+         case(EDGE_X); step = steps%dx(cell(1))
+         case(EDGE_Y); step = steps%dy(cell(2))
+         case(EDGE_Z); step = steps%dz(cell(3))
+         end select
+         if ((edges(i)%ratio  - 0.5*th/step ) > 0.0) then 
+            edges(i)%ratio =  edges(i)%ratio  - 0.5*th/step
+            ! error stop 'ratio < 0'
+         end if
+         ! if (faces(i)%ratio < 0) faces(i)%ratio == 0
+         ! faces(i)%ratio = faces(i)%ratio*(0.88**2)
+      end do
+   end subroutine
 
    subroutine buildBoundingBox(cell_map, bbox)
       type(cell_map_t), intent(in) :: cell_map
@@ -1235,6 +1289,7 @@ contains
       type(edge_t), dimension(:), allocatable :: edges_inside
       type(face_t), dimension(:), allocatable :: faces
       logical, intent(in) :: is_two_sided
+      type(intersect_t) :: intersect
       real(kind=rkind) :: area
       integer :: face
       integer, dimension(3) :: cell
@@ -1244,9 +1299,12 @@ contains
       face = findContourFace(contour)
       normal = computeNormalFromSidesOnFace(contour)
       edges_inside =  getEdgesFromInside(contour)
+      intersect%init = contour(1)%startNode%position
+      intersect%end =  contour(1)%endNode%position
+      intersect%direction =  face
       if (size(contour) /= 0) then
          area = 1.0 - contourArea(contour)
-         call addFace(faces, cell, face, area, is_two_sided, normal, edges_inside)
+         call addFace(faces, cell, face, area, is_two_sided, normal, edges_inside, intersect)
       end if
    end subroutine
 
@@ -1257,18 +1315,23 @@ contains
       
       n = 0
       do i = 1, size(contour)
-         if(contour(i)%isOnAnyEdge() .and. abs(contour(i)%length() -1.0) < EDGE_RATIO_EQ_TOLERANCE) then 
+         if(contour(i)%isOnAnyEdge()) then 
+         ! if(contour(i)%isOnAnyEdge() .and. abs(contour(i)%length() -1.0) < EDGE_RATIO_EQ_TOLERANCE) then 
             n = n + 1
          end if
       end do
       allocate(res(n))
       n = 0
       do i = 1, size(contour)
-         if(contour(i)%isOnAnyEdge() .and. abs(contour(i)%length() -1.0) < EDGE_RATIO_EQ_TOLERANCE) then 
+         if(contour(i)%isOnAnyEdge()) then 
+         ! if(contour(i)%isOnAnyEdge() .and. abs(contour(i)%length() -1.0) < EDGE_RATIO_EQ_TOLERANCE) then 
             n = n + 1
             res(n)%cell = contour(i)%getCell()
             res(n)%direction = contour(i)%getEdge()
-            res(n)%ratio = 0.0
+            ! if ( .and. abs(contour(i)%length() -1.0) < EDGE_RATIO_EQ_TOLERANCE) then 
+            !    res(n)%ratio = 0.0
+            ! else
+            res(n)%ratio = 1 - contour(i)%length()
          end if
       end do
    end function
@@ -1415,7 +1478,7 @@ contains
       edges = aux
    end subroutine
 
-   subroutine addFace(faces, cell, face, ratio, is_two_sided, normal, edges_inside)
+   subroutine addFace(faces, cell, face, ratio, is_two_sided, normal, edges_inside, intersect)
       type(face_t), dimension(:), allocatable, intent(inout) :: faces
       type(face_t), dimension(:), allocatable :: aux
       integer(kind=4), dimension(3), intent(in) :: cell
@@ -1425,6 +1488,7 @@ contains
       logical, optional, intent(in) :: is_two_sided
       real(kind=RKIND), dimension(3), optional :: normal
       type(edge_t), dimension(:), allocatable, optional :: edges_inside
+      type(intersect_t), optional :: intersect
       type(edge_t), dimension(:), allocatable :: inside
       real(kind=RKIND), dimension(3) :: n
       logical :: split
@@ -1432,18 +1496,7 @@ contains
 
       n = [0.0,0.0,0.0]
       split = .false.
-      ! logical :: split_candidate
 
-      ! split_candidate = .false.
-      ! if (present(is_two_sided)) split_candidate = is_two_sided
-
-      ! do i = 1, size(faces)
-      !    if (all(faces(i)%cell == cell) .and. faces(i)%direction == face) then
-      !       faces(i)%ratio = min(faces(i)%ratio, ratio)
-      !       faces(i)%is_two_sided = faces(i)%is_two_sided .and. split_candidate
-      !       return
-      !    end if
-      ! end do
       if (present(is_two_sided)) split = is_two_sided
       if (present(normal)) n = normal
       if (present(edges_inside)) then 
@@ -1455,6 +1508,7 @@ contains
       aux(1:size(faces)) = faces
       new_face%cell = cell
       new_face%ratio = ratio
+      if (present(intersect)) new_face%intersect = intersect
       new_face%direction = face
       new_face%is_two_sided = split
       new_face%normal = n
@@ -1567,4 +1621,4 @@ contains
    end function
 
 
-end module conformal_m
+end module conformal_media_m

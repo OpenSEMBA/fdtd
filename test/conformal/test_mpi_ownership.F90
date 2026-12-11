@@ -3,7 +3,7 @@
 ! Ez/Hx/Hy sweep covers [4,6], with neighbours below and above.
 
 module test_mpi_ownership_tools_m
-   use conformal_timestepping_m
+   use conformal_fields_m
    use FDETYPES_m, only: face_t, edge_t, FACE_X, FACE_Y, FACE_Z, EDGE_X, EDGE_Y, EDGE_Z
    implicit none
 

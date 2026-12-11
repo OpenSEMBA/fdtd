@@ -17,6 +17,7 @@ extern "C" int test_parser_reject_conformal_missing_coordinates();
 extern "C" int test_parser_reject_conformal_unknown_coordinate();
 extern "C" int test_parser_reject_conformal_duplicate_coordinate();
 extern "C" int test_parser_reject_conformal_nonpec_material();
+extern "C" int test_parser_read_conformal_sgbc_material();
 
 extern "C" int test_read_planewave();
 extern "C" int test_read_planewave_empty_elementids();
@@ -72,6 +73,7 @@ TEST(smbjson, parser_reject_conf_missing_coordinates) { EXPECT_EQ(0, test_parser
 TEST(smbjson, parser_reject_conf_unknown_coordinate) { EXPECT_EQ(0, test_parser_reject_conformal_unknown_coordinate()); }
 TEST(smbjson, parser_reject_conf_duplicate_coordinate) { EXPECT_EQ(0, test_parser_reject_conformal_duplicate_coordinate()); }
 TEST(smbjson, parser_reject_conformal_nonpec_material) { EXPECT_EQ(0, test_parser_reject_conformal_nonpec_material()); }
+TEST(smbjson, parser_read_conformal_sgbc_material) { EXPECT_EQ(0, test_parser_read_conformal_sgbc_material()); }
 TEST(smbjson, read_planewave)            { EXPECT_EQ(0, test_read_planewave()); }
 TEST(smbjson, read_planewave_empty_elementids) { EXPECT_EQ(0, test_read_planewave_empty_elementids()); }
 TEST(smbjson, read_dielectricslab)       { EXPECT_EQ(0, test_read_dielectricslab()); }

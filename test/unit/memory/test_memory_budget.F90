@@ -294,7 +294,7 @@ end function test_holland_wire_estimate
 integer function test_conformal_estimate() bind(C, name="test_conformal_estimate") result(status)
     use FDETYPES_m
     use conformal_types_m, only: map_key_t
-    use conformal_timestepping_m, only: estimate_conformal_memory
+    use conformal_fields_m, only: estimate_conformal_memory
     implicit none
 
     type(SGGFDTDINFO_t) :: sgg
