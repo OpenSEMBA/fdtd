@@ -1,0 +1,130 @@
+{
+  "_format": "FDTD Input file",
+  "general": {
+    "timeStep": 1.5e-12,
+    "numberOfSteps": 5333,
+    "additionalArguments": ""
+  },
+  "boundary": {
+    "xLower": {
+      "type": "periodic"
+    },
+    "xUpper": {
+      "type": "periodic"
+    },
+    "yLower": {
+      "type": "periodic"
+    },
+    "yUpper": {
+      "type": "periodic"
+    },
+    "zLower": {
+      "type": "pec"
+    },
+    "zUpper": {
+      "type": "pml"
+    }
+  },
+  "materials": [
+    { "name": "PEC", "id": 1,
+      "type": "pec"
+    }
+  ],
+  "materialAssociations": [
+    { "materialId": 1,
+      "elementIds": [2, 1]
+    }
+  ],
+  "sources": [
+    { "name": "nodalSource",
+      "type": "nodalSource",
+      "field": "current",
+      "hardness": "soft",
+      "magnitudeFile": "charge_pulse.exc",
+      "elementIds": [4]
+    }
+  ],
+  "probes": [
+    { "name": "GapEdge",
+      "type": "point",
+      "field": "electric",
+      "elementIds": [3],
+      "directions": ["z"],
+      "domain": {
+        "type": "time"
+      }
+    },
+    { "name": "PatchEdge",
+      "type": "point",
+      "field": "electric",
+      "elementIds": [5],
+      "directions": ["z"],
+      "domain": {
+        "type": "time"
+      }
+    },
+    { "name": "GapLine",
+      "type": "line",
+      "field": "electric",
+      "elementIds": [6]
+    },
+    { "name": "PatchLine",
+      "type": "line",
+      "field": "electric",
+      "elementIds": [7]
+    }
+  ],
+  "mesh": {
+    "grid": {
+      "numberOfCells": [10, 10, 10],
+      "steps": {
+        "x": [0.01],
+        "y": [0.01],
+        "z": [0.01]
+      },
+      "origin": [0.1, 0.06, 0.15]
+    },
+    "coordinates": [
+      { "id": 1, "relativePosition": [1, 1, 0] },
+      { "id": 2, "relativePosition": [1, 1, 1] },
+      { "id": 3, "relativePosition": [4, 5, 0] },
+      { "id": 4, "relativePosition": [4, 5, 1] }
+    ],
+    "elements": [
+      { "id": 1, "name": "PlaneBottom",
+        "type": "cell",
+        "intervals": [
+          [[10, 10, 0], [0, 0, 0]]
+        ]
+      },
+      { "id": 2, "name": "PlaneTop",
+        "type": "cell",
+        "intervals": [
+          [[0, 0, 1], [10, 10, 1]]
+        ]
+      },
+      { "id": 3, "name": "GapNode",
+        "type": "node",
+        "coordinateIds": [1]
+      },
+      { "id": 4, "name": "Generator",
+        "type": "cell",
+        "intervals": [
+          [[5, 5, 0], [5, 5, 1]]
+        ]
+      },
+      { "id": 5, "name": "PatchNode",
+        "type": "node",
+        "coordinateIds": [3]
+      },
+      { "id": 6, "name": "GapLine",
+        "type": "polyline",
+        "coordinateIds": [1, 2]
+      },
+      { "id": 7, "name": "PatchLine",
+        "type": "polyline",
+        "coordinateIds": [3, 4]
+      }
+    ]
+  }
+}

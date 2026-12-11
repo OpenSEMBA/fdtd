@@ -2684,6 +2684,142 @@ def test_PEC_conformal_box_without_triangles(tmp_path):
     assert np.all(Ein["field"] == 0.0)
     assert np.any(Eout["field"] != 0.0)
 
+
+CAPACITOR_PROBES = ("GapEdge", "PatchEdge", "GapLine", "PatchLine")
+
+
+def _capacitor_charge_and_voltages(solver):
+    """Run a capacitance case and return the injected charge and the gap voltages.
+
+    The nodal source carries a current pulse from the bottom plate to the top
+    plate, so the charge left on the plates is the integral of the pulse. Each
+    probe gives the voltage between the plates once the pulse is over: a line
+    probe integrates E along its edge, and a point probe gives Ez times the
+    edge length, because the grid E of a cut conformal edge is the field
+    averaged over the whole edge. The ringing of the closed gap is averaged
+    out over the last 3 ns.
+    """
+    solver.run()
+    excitation = np.loadtxt(os.path.join(solver.getFolder(), "charge_pulse.exc"))
+    charge = np.trapezoid(excitation[:, 1], excitation[:, 0])
+    dz = solver["mesh"]["grid"]["steps"]["z"][0]
+
+    voltages, ripples = {}, {}
+    for name in CAPACITOR_PROBES:
+        if name.endswith("Line"):
+            path = next(Path(solver.getFolder()).glob(f"*_{name}_LI_*.dat"))
+            data = np.loadtxt(path, skiprows=1)
+            time, voltage = data[:, 0], data[:, 1]
+        else:
+            probe = Probe(_get_solved_probe_folder(solver, name))
+            time = probe["time"].to_numpy()
+            voltage = probe["field"].to_numpy() * dz
+        steady = time > time[-1] - 3e-9
+        voltages[name] = abs(np.mean(voltage[steady]))
+        ripples[name] = np.std(voltage[steady])
+    return charge, voltages, ripples
+
+
+def _inverse_gap_area(plate, dx, dy, dz):
+    """Return the integral of dA/h over a conformal plate, in metres.
+
+    The plate covers the whole periodic cell, so the gap h(x, y) is its height
+    above the bottom plate. Intervals are flat; each triangle is planar, so h
+    is linear over it and the integral is evaluated with a collapsed
+    Gauss-Legendre rule.
+    """
+    total = 0.0
+    for start, end in plate.get("intervals", []):
+        total += abs(end[0] - start[0]) * abs(end[1] - start[1]) / start[2]
+    positions = {
+        coordinate["id"]: np.array(coordinate["relativePosition"], dtype=float)
+        for coordinate in plate.get("coordinates", [])
+    }
+    nodes, weights = np.polynomial.legendre.leggauss(20)
+    nodes, weights = 0.5 * (nodes + 1.0), 0.5 * weights
+    u, v = np.meshgrid(nodes, nodes, indexing="ij")
+    w = np.outer(weights, weights) * u
+    for triangle in plate.get("triangles", []):
+        p0, p1, p2 = (positions[index] for index in triangle)
+        e1, e2 = p1 - p0, p2 - p0
+        area_jacobian = abs(e1[0] * e2[1] - e1[1] * e2[0])
+        h = p0[2] + u * (1.0 - v) * e1[2] + u * v * e2[2]
+        total += area_jacobian * np.sum(w / h)
+    return total * dx * dy / dz
+
+
+@pytest.mark.conformal
+@pytest.mark.nodal_source
+@pytest.mark.probes
+def test_staircased_capacitor_charge_voltage(tmp_path):
+    """A known charge on periodic plates gives the parallel-plate capacitance."""
+    fn = CASES_FOLDER + "capacitance/capacitor_charge_staircased.fdtd.json"
+    solver = FDTD(input_filename=fn, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
+    charge, voltages, ripples = _capacitor_charge_and_voltages(solver)
+
+    steps = solver["mesh"]["grid"]["steps"]
+    cells = solver["mesh"]["grid"]["numberOfCells"]
+    area = cells[0] * steps["x"][0] * cells[1] * steps["y"][0]
+    expected = epsilon_0 * area / steps["z"][0]
+    for name in CAPACITOR_PROBES:
+        assert ripples[name] < 1e-3 * voltages[name]
+        assert np.isclose(charge / voltages[name], expected, rtol=0.005), name
+
+
+@pytest.mark.conformal
+@pytest.mark.nodal_source
+@pytest.mark.probes
+def test_conformal_capacitor_on_grid_matches_staircase(tmp_path):
+    """A conformal plate lying on a grid plane must behave as the staircased one."""
+    (tmp_path / "staircased").mkdir()
+    (tmp_path / "conformal").mkdir()
+    fn = CASES_FOLDER + "capacitance/capacitor_charge_staircased.fdtd.json"
+    staircased = FDTD(input_filename=fn, path_to_exe=SEMBA_EXE,
+                      run_in_folder=tmp_path / "staircased")
+    _, staircased_voltages, _ = _capacitor_charge_and_voltages(staircased)
+
+    fn = CASES_FOLDER + "capacitance/capacitor_charge_conformal.fdtd.json"
+    conformal = FDTD(input_filename=fn, path_to_exe=SEMBA_EXE,
+                     run_in_folder=tmp_path / "conformal")
+    plate = next(e for e in conformal["mesh"]["elements"] if e["name"] == "PlaneTop")
+    plate["intervals"] = [
+        [[i, j, 1.0], [i + 1, j + 1, 1.0]] for i in range(10) for j in range(10)
+    ]
+    del plate["coordinates"], plate["triangles"]
+    _, conformal_voltages, _ = _capacitor_charge_and_voltages(conformal)
+
+    for name in CAPACITOR_PROBES:
+        assert np.isclose(conformal_voltages[name], staircased_voltages[name],
+                          rtol=1e-5), name
+
+
+@pytest.mark.conformal
+@pytest.mark.nodal_source
+@pytest.mark.probes
+def test_conformal_capacitor_fractional_gap_charge_voltage(tmp_path):
+    """A conformal plate at a fractional gap gives the geometric capacitance.
+
+    The top plate lies at 0.75 cells, rising to 1 cell around the generator. In
+    the static state both plates are equipotential, so the voltage across the
+    cut edges of the 0.75 gap and across the full edges of the raised patch
+    must agree, and Q/V must match epsilon times the integral of dA/h.
+    """
+    fn = CASES_FOLDER + "capacitance/capacitor_charge_conformal.fdtd.json"
+    solver = FDTD(input_filename=fn, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
+    charge, voltages, ripples = _capacitor_charge_and_voltages(solver)
+
+    steps = solver["mesh"]["grid"]["steps"]
+    plate = next(e for e in solver["mesh"]["elements"] if e["name"] == "PlaneTop")
+    expected = epsilon_0 * _inverse_gap_area(
+        plate, steps["x"][0], steps["y"][0], steps["z"][0])
+
+    reference = voltages["PatchLine"]
+    for name in CAPACITOR_PROBES:
+        assert ripples[name] < 1e-3 * voltages[name]
+        assert np.isclose(voltages[name], reference, rtol=1e-4), name
+        assert np.isclose(charge / voltages[name], expected, rtol=0.01), name
+
+
 @no_mtln_skip
 @pytest.mark.mtln
 @pytest.mark.wires
