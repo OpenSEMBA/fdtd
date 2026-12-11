@@ -90,6 +90,7 @@ contains
         type(map_key_t), dimension(4) :: edges_on_face, faces_on_edge
         type(conformal_ownership_t), intent(in) :: ownership
         integer(kind=4), dimension(3) :: cell
+        integer(kind=4), dimension(4) :: face_key
         logical :: face_is_owned
         integer :: i,j,k,n, n_sgbc
 
@@ -138,13 +139,19 @@ contains
                                             
         call buildIndexLists(conformal_fields)
 
+        ! Every face needs its fields before any edge points to them: an edge
+        ! also points to faces that do not contain it, such as the periodic
+        ! image of a face beyond the border.
         do i = 1, size(conformal_maps%face_map%keys)
             face => conformal_maps%face_map%getFace(conformal_maps%face_map%keys(i)%key)
             allocate(face%region_I_fields%H)
             face%region_I_fields%H = 0.0
             allocate(face%region_II_fields%H)
             face%region_II_fields%H = 0.0
+        end do
 
+        do i = 1, size(conformal_maps%face_map%keys)
+            face => conformal_maps%face_map%getFace(conformal_maps%face_map%keys(i)%key)
             if (.not. face%is_two_sided) cycle
             face_is_owned = classifyConformalFace(face%cell, face%direction, ownership) == CONFORMAL_FACE_OWNED
             edges_on_face = buildEdgesOnFace(face%cell, face%direction)
@@ -161,11 +168,14 @@ contains
                 end if
                 faces_on_edge = buildFacesOnEdge(edge%cell, edge%direction)
                 do k = 1, size(faces_on_edge)
-                    if (.not. conformal_maps%face_map%hasKey(faces_on_edge(k)%key)) then 
+                    face_key = faces_on_edge(k)%key
+                    if (.not. conformal_maps%face_map%hasKey(face_key)) &
+                        face_key = periodicFaceImage(sgg, face_key, control%num_procs <= 1)
+                    if (.not. conformal_maps%face_map%hasKey(face_key)) then 
                         cell = faces_on_edge(k)%key(1:3)
                         call assignFaceFieldsOnEdge(Hx,Hy,Hz, edge, k, cell)
                     else
-                        face_of_edge => conformal_maps%face_map%getFace(faces_on_edge(k)%key)
+                        face_of_edge => conformal_maps%face_map%getFace(face_key)
                         call assignSplitFaceFieldsOnEdge(face_of_edge, edge, k)
                     end if
                 end do
@@ -303,6 +313,29 @@ contains
         res = 0.0_RKIND
         if (upper_held) res = res + 0.5_RKIND
         if (lower_held) res = res + 0.5_RKIND
+    end function
+
+    ! A face on the ghost plane of a periodic border is the same face as its
+    ! image on the opposite side. Only the image keeps the split region I/II
+    ! fields; the ghost plane just receives a copy of the plain grid H.
+    ! Periodic z borders are only wrapped when one rank holds the whole domain.
+    function periodicFaceImage(sgg, face_key, wrap_z) result(res)
+        type(SGGFDTDINFO_t), intent(in) :: sgg
+        integer(kind=4), dimension(4), intent(in) :: face_key
+        logical, intent(in) :: wrap_z
+        integer(kind=4), dimension(4) :: res
+
+        res = face_key
+        associate (sweep => sgg%Sweep(IHX + face_key(4) - 1), border => sgg%Border)
+            if (border%IsBackPeriodic .and. res(1) == sweep%XI - 1) res(1) = sweep%XE
+            if (border%IsFrontPeriodic .and. res(1) == sweep%XE + 1) res(1) = sweep%XI
+            if (border%IsLeftPeriodic .and. res(2) == sweep%YI - 1) res(2) = sweep%YE
+            if (border%IsRightPeriodic .and. res(2) == sweep%YE + 1) res(2) = sweep%YI
+            if (wrap_z) then
+                if (border%IsDownPeriodic .and. res(3) == sweep%ZI - 1) res(3) = sweep%ZE
+                if (border%IsUpPeriodic .and. res(3) == sweep%ZE + 1) res(3) = sweep%ZI
+            end if
+        end associate
     end function
 
     ! Node index range of the physical domain, PML excluded.
