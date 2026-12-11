@@ -84,7 +84,7 @@ contains
             id = conformal_fields%faces_id_list(direction, n)
             if (id == 0) exit
 
-            if (conformal_fields%face_owned(id)) cycle
+            if (.not. conformal_fields%face_owned(id)) cycle
 
             c = conformal_fields%faces(id)%cell
             i = c(1); j = c(2); k = c(3)
