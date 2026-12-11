@@ -21,6 +21,7 @@ This document assumes that you are familiar with the basic JSON notation, a brie
   - [Bulk materials](#bulk-materials)
   - [`pec` and `pmc`](#pec-and-pmc)
   - [`isotropic`](#isotropic)
+  - [Dispersive materials](#dispersive-materials): [`lorentz`](#lorentz), [`drude`](#drude), [`debye`](#debye), [`dispersive`](#dispersive)
   - [`lumped` models](#lumped)
   - [`multilayeredSurface`](#multilayeredsurface)
   - [`thinSlot`](#thinslot)
@@ -339,6 +340,122 @@ A `material` with `type` `isotropic` represents an isotropic material with const
     "type": "isotropic",
     "relativePermittivity": 2.5,
     "electricConducitivity": 1e-6
+}
+```
+
+### Dispersive materials
+
+The materials `lorentz`, `drude`, `debye` and `dispersive` have a frequency-dependent relative permittivity $\varepsilon_r(\omega)$. They are bulk materials: they can be assigned to volumes, surfaces and lines. Their permeability is the vacuum value, and any conductivity comes from the model itself, such as the pole at $0$ of `drude`.
+
+The models use the engineering time convention $e^{+j\omega t}$, with $s = j\omega$. All of them are converted while the input is read to the pole-residue form the solver uses,
+
+$$
+\varepsilon_r(\omega) = \varepsilon_\infty + \sum_k \frac{r_k}{j\omega - p_k},
+$$
+
+where $p_k$ are poles in the $s$-plane and $r_k$ their residues, both in $\mathrm{s}^{-1}$. A complex pole appears together with its conjugate, so $\varepsilon_r(t)$ is real.
+
+The high-frequency permittivity $\varepsilon_\infty$ must be at least $1.0$. Lower values would make the medium faster than light, which the time step does not account for.
+
+#### `lorentz`
+
+$$
+\varepsilon_r(\omega) = \varepsilon_\infty + \frac{\omega_p^2}{\omega_1^2 - \omega^2 + j\gamma\omega}
+$$
+
++ `[epsInf]`, $\varepsilon_\infty$. Defaults to $1.0$.
++ `<omegaP>`, the plasma frequency $\omega_p$ in rad/s. Must be greater than $0$.
++ `[omega1]`, the resonance frequency $\omega_1$ in rad/s. Defaults to $0.0$. Must be at least $0$.
++ `<gamma>`, the damping $\gamma$ in rad/s. Must be at least $0$. $\omega_1$ and $\gamma$ cannot both be $0$.
+
+The poles are the roots of $s^2 + \gamma s + \omega_1^2$, $p_{1,2} = -\gamma/2 \pm \sqrt{\gamma^2/4 - \omega_1^2}$, with residues $r_1 = -r_2 = \omega_p^2 / (p_1 - p_2)$.
+
+```json
+{
+    "name": "resonant",
+    "id": 1,
+    "type": "lorentz",
+    "epsInf": 2.0,
+    "omegaP": 8.99e8,
+    "omega1": 6.0e8,
+    "gamma": 9.0e7
+}
+```
+
+#### `drude`
+
+A Lorentz medium without restoring force, $\omega_1 = 0$:
+
+$$
+\varepsilon_r(\omega) = \varepsilon_\infty - \frac{\omega_p^2}{\omega^2 - j\gamma\omega}
+$$
+
++ `[epsInf]`, $\varepsilon_\infty$. Defaults to $1.0$.
++ `<omegaP>`, the plasma frequency $\omega_p$ in rad/s. Must be greater than $0$.
++ `<gamma>`, the collision frequency $\gamma$ in rad/s. Must be greater than $0$.
+
+The poles are $p_1 = 0$ and $p_2 = -\gamma$, with residues $r_1 = -r_2 = \omega_p^2/\gamma$. The pole at $0$ is the static conductivity $\sigma = \varepsilon_0 \omega_p^2 / \gamma$.
+
+```json
+{
+    "name": "plasma",
+    "id": 2,
+    "type": "drude",
+    "omegaP": 6.0e8,
+    "gamma": 1.2e8
+}
+```
+
+#### `debye`
+
+$$
+\varepsilon_r(\omega) = \varepsilon_\infty + \frac{\Delta\varepsilon}{1 + j\omega\tau}
+$$
+
++ `[epsInf]`, $\varepsilon_\infty$. Defaults to $1.0$.
++ `<deltaEps>`, the relaxation strength $\Delta\varepsilon = \varepsilon_s - \varepsilon_\infty$. Must be greater than $0$.
++ `<tau>`, the relaxation time $\tau$ in s. Must be greater than $0$.
+
+This is one real pole $p = -1/\tau$ with residue $r = \Delta\varepsilon/\tau$.
+
+```json
+{
+    "name": "water_like",
+    "id": 3,
+    "type": "debye",
+    "epsInf": 2.0,
+    "deltaEps": 3.0,
+    "tau": 1.0e-9
+}
+```
+
+#### `dispersive`
+
+The pole-residue form written directly, for example the output of a vector fitting:
+
++ `<relativePermittivity>`, an object with:
+  + `[constant]`, $\varepsilon_\infty$. Defaults to $1.0$.
+  + `<poles>`, a non-empty list of poles $p_k$, each written as a pair `[re, im]`.
+  + `<residues>`, the residues $r_k$, in the same order and with the same length as `poles`.
+
+The poles and residues must satisfy:
+
++ Every pole has a non-positive real part, so the medium is stable.
++ A complex pole is listed together with its conjugate, and their residues are conjugate too. Both members of the pair are written explicitly.
++ A real pole has a real residue.
+
+Several Debye, Drude or Lorentz terms are combined by listing all their poles and residues. Magnetic dispersion (`relativePermeability`) is not supported yet.
+
+```json
+{
+    "name": "fitted",
+    "id": 4,
+    "type": "dispersive",
+    "relativePermittivity": {
+        "constant": 2.5,
+        "poles":    [ [-1.0e9, 0.0], [-2.0e8,  3.0e9], [-2.0e8, -3.0e9] ],
+        "residues": [ [ 5.0e8, 0.0], [ 1.0e8,  4.0e8], [ 1.0e8, -4.0e8] ]
+    }
 }
 ```
 
