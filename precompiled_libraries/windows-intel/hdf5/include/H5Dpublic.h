@@ -4,7 +4,7 @@
  *                                                                           *
  * This file is part of HDF5.  The full HDF5 copyright notice, including     *
  * terms governing use, modification, and redistribution, is contained in    *
- * the COPYING file, which can be found at the root of the source code       *
+ * the LICENSE file, which can be found at the root of the source code       *
  * distribution tree, or in https://www.hdfgroup.org/licenses.               *
  * If you do not have access to either file, you may request a copy from     *
  * help@hdfgroup.org.                                                        *
@@ -24,13 +24,27 @@
 /*****************/
 
 /* Macros used to "unset" chunk cache configuration parameters */
-#define H5D_CHUNK_CACHE_NSLOTS_DEFAULT SIZE_MAX
-#define H5D_CHUNK_CACHE_NBYTES_DEFAULT SIZE_MAX
-#define H5D_CHUNK_CACHE_W0_DEFAULT     (-1.0)
 
 /**
- * Bit flags for the H5Pset_chunk_opts() and H5Pget_chunk_opts()
+ * Default of chunk slots in the raw data chunk cache for this dataset.
+ * See \ref H5Pset_chunk_cache for details.
+ * \since 1.8.3
  */
+#define H5D_CHUNK_CACHE_NSLOTS_DEFAULT SIZE_MAX
+/**
+ * Total size of the raw data chunk cache for this dataset.
+ * See \ref H5Pset_chunk_cache for details.
+ * \since 1.8.3
+ */
+#define H5D_CHUNK_CACHE_NBYTES_DEFAULT SIZE_MAX
+/**
+ * Chunk preemption policy for this dataset.
+ * See \ref H5Pset_chunk_cache for details.
+ * \since 1.8.3
+ */
+#define H5D_CHUNK_CACHE_W0_DEFAULT (-1.0)
+
+/** Bit flags for the H5Pset/get_chunk_opts() \since 1.10.0 */
 #define H5D_CHUNK_DONT_FILTER_PARTIAL_CHUNKS (0x0002u)
 
 /*******************/
@@ -42,12 +56,12 @@
  * Values for the H5D_LAYOUT property
  */
 typedef enum H5D_layout_t {
-    H5D_LAYOUT_ERROR = -1, /**< error */
-    H5D_COMPACT      = 0,  /**< raw data is small (< 64KB) */
-    H5D_CONTIGUOUS   = 1,  /**< contiguous layout */
-    H5D_CHUNKED      = 2,  /**< chunked or tiled layout */
-    H5D_VIRTUAL      = 3,  /**< actual data is stored in other datasets */
-    H5D_NLAYOUTS     = 4   /**< this one must be last! */
+    H5D_LAYOUT_ERROR = -1, /**< error \since 1.0.0 */
+    H5D_COMPACT      = 0,  /**< raw data is small (< 64KB) \since 1.0.0 */
+    H5D_CONTIGUOUS   = 1,  /**< contiguous layout \since 1.0.0 */
+    H5D_CHUNKED      = 2,  /**< chunked or tiled layout \since 1.0.0 */
+    H5D_VIRTUAL      = 3,  /**< actual data is stored in other datasets \since 1.10.0 */
+    H5D_NLAYOUTS     = 4   /**< this one must be last! \since 1.0.0 */
 } H5D_layout_t;
 //! <!-- [H5D_layout_t_snip] -->
 
@@ -56,14 +70,15 @@ typedef enum H5D_layout_t {
  * Types of chunk index data structures
  */
 typedef enum H5D_chunk_index_t {
-    H5D_CHUNK_IDX_BTREE = 0, /**< v1 B-tree index (default)                */
-    H5D_CHUNK_IDX_SINGLE =
-        1, /**< Single Chunk index (cur dims[]=max dims[]=chunk dims[]; filtered & non-filtered) */
-    H5D_CHUNK_IDX_NONE   = 2, /**< Implicit: No Index (#H5D_ALLOC_TIME_EARLY, non-filtered, fixed dims) */
-    H5D_CHUNK_IDX_FARRAY = 3, /**< Fixed array (for 0 unlimited dims)       */
-    H5D_CHUNK_IDX_EARRAY = 4, /**< Extensible array (for 1 unlimited dim)   */
-    H5D_CHUNK_IDX_BT2    = 5, /**< v2 B-tree index (for >1 unlimited dims)  */
-    H5D_CHUNK_IDX_NTYPES      /**< This one must be last!                   */
+    H5D_CHUNK_IDX_BTREE  = 0, /**< v1 B-tree index (default) \since 1.10.0                */
+    H5D_CHUNK_IDX_SINGLE = 1, /**< Single Chunk index (cur dims[]=max dims[]=chunk dims[]; filtered &
+                                 non-filtered) \since 1.10.0 */
+    H5D_CHUNK_IDX_NONE =
+        2, /**< Implicit: No Index (#H5D_ALLOC_TIME_EARLY, non-filtered, fixed dims) \since 1.10.0 */
+    H5D_CHUNK_IDX_FARRAY = 3, /**< Fixed array (for 0 unlimited dims) \since 1.10.0       */
+    H5D_CHUNK_IDX_EARRAY = 4, /**< Extensible array (for 1 unlimited dim) \since 1.10.0   */
+    H5D_CHUNK_IDX_BT2    = 5, /**< v2 B-tree index (for >1 unlimited dims) \since 1.10.0  */
+    H5D_CHUNK_IDX_NTYPES      /**< This one must be last! \since 1.10.0                   */
 } H5D_chunk_index_t;
 //! <!-- [H5D_chunk_index_t_snip] -->
 
@@ -72,11 +87,11 @@ typedef enum H5D_chunk_index_t {
  * Values for the space allocation time property
  */
 typedef enum H5D_alloc_time_t {
-    H5D_ALLOC_TIME_ERROR   = -1, /**< Error */
-    H5D_ALLOC_TIME_DEFAULT = 0,  /**< Default (layout dependent) */
-    H5D_ALLOC_TIME_EARLY   = 1,  /**< Allocate on creation */
-    H5D_ALLOC_TIME_LATE    = 2,  /**< Allocate on first write */
-    H5D_ALLOC_TIME_INCR    = 3   /**< Allocate incrementally (by chunk) */
+    H5D_ALLOC_TIME_ERROR   = -1, /**< Error \since 1.6.0 */
+    H5D_ALLOC_TIME_DEFAULT = 0,  /**< Default (layout dependent) \since 1.6.0 */
+    H5D_ALLOC_TIME_EARLY   = 1,  /**< Allocate on creation \since 1.6.0 */
+    H5D_ALLOC_TIME_LATE    = 2,  /**< Allocate on first write \since 1.6.0 */
+    H5D_ALLOC_TIME_INCR    = 3   /**< Allocate incrementally (by chunk) \since 1.6.0 */
 } H5D_alloc_time_t;
 //! <!-- [H5D_alloc_time_t_snip] -->
 
@@ -85,11 +100,11 @@ typedef enum H5D_alloc_time_t {
  * Values for the status of space allocation
  */
 typedef enum H5D_space_status_t {
-    H5D_SPACE_STATUS_ERROR          = -1, /**< Error */
-    H5D_SPACE_STATUS_NOT_ALLOCATED  = 0,  /**< Space has not been allocated for this dataset. */
+    H5D_SPACE_STATUS_ERROR          = -1, /**< Error \since 1.6.0 */
+    H5D_SPACE_STATUS_NOT_ALLOCATED  = 0,  /**< Space has not been allocated for this dataset. \since 1.6.0 */
     H5D_SPACE_STATUS_PART_ALLOCATED = 1,  /**< Space has been partially allocated for this dataset.
-                                               (Used only for datasets with chunked storage.) */
-    H5D_SPACE_STATUS_ALLOCATED = 2        /**< Space has been allocated for this dataset. */
+                                               (Used only for datasets with chunked storage.) \since 1.6.0 */
+    H5D_SPACE_STATUS_ALLOCATED = 2        /**< Space has been allocated for this dataset. \since 1.6.0 */
 } H5D_space_status_t;
 //! <!-- [H5D_space_status_t_snip] -->
 
@@ -98,10 +113,10 @@ typedef enum H5D_space_status_t {
  * Values for time of writing fill value property
  */
 typedef enum H5D_fill_time_t {
-    H5D_FILL_TIME_ERROR = -1, /**< Error */
-    H5D_FILL_TIME_ALLOC = 0,  /**< Fill on allocation */
-    H5D_FILL_TIME_NEVER = 1,  /**< Never write fill values */
-    H5D_FILL_TIME_IFSET = 2   /**< Fill if fill-value was set */
+    H5D_FILL_TIME_ERROR = -1, /**< Error \since 1.6.0 */
+    H5D_FILL_TIME_ALLOC = 0,  /**< Fill on allocation \since 1.6.0 */
+    H5D_FILL_TIME_NEVER = 1,  /**< Never write fill values \since 1.6.0 */
+    H5D_FILL_TIME_IFSET = 2   /**< Fill if fill-value was set \since 1.6.0 */
 } H5D_fill_time_t;
 //! <!-- [H5D_fill_time_t_snip] -->
 
@@ -110,10 +125,10 @@ typedef enum H5D_fill_time_t {
  * Values for fill value status
  */
 typedef enum H5D_fill_value_t {
-    H5D_FILL_VALUE_ERROR        = -1, /**< Error */
-    H5D_FILL_VALUE_UNDEFINED    = 0,  /**< No fill value defined */
-    H5D_FILL_VALUE_DEFAULT      = 1,  /**< Default fill-value */
-    H5D_FILL_VALUE_USER_DEFINED = 2   /**< User-defined fill-value */
+    H5D_FILL_VALUE_ERROR        = -1, /**< Error \since 1.6.0 */
+    H5D_FILL_VALUE_UNDEFINED    = 0,  /**< No fill value defined \since 1.6.0 */
+    H5D_FILL_VALUE_DEFAULT      = 1,  /**< Default fill-value \since 1.6.0 */
+    H5D_FILL_VALUE_USER_DEFINED = 2   /**< User-defined fill-value \since 1.6.0 */
 } H5D_fill_value_t;
 //! <!-- [H5D_fill_value_t_snip] -->
 
@@ -122,9 +137,9 @@ typedef enum H5D_fill_value_t {
  * Values for VDS bounds option
  */
 typedef enum H5D_vds_view_t {
-    H5D_VDS_ERROR          = -1, /**< Error */
-    H5D_VDS_FIRST_MISSING  = 0,  /**< Include all data before the first missing mapped data */
-    H5D_VDS_LAST_AVAILABLE = 1   /**< Include all available mapped data */
+    H5D_VDS_ERROR          = -1, /**< Error \since 1.10.0 */
+    H5D_VDS_FIRST_MISSING  = 0,  /**< Include all data before the first missing mapped data \since 1.10.0 */
+    H5D_VDS_LAST_AVAILABLE = 1   /**< Include all available mapped data \since 1.10.0 */
 } H5D_vds_view_t;
 //! <!-- [H5D_vds_view_t_snip] -->
 
@@ -137,6 +152,8 @@ typedef enum H5D_vds_view_t {
  * \param[in,out] op_data User context
  *
  * \return \herr_t
+ *
+ * \since 1.10.0
  *
  */
 typedef herr_t (*H5D_append_cb_t)(hid_t dataset_id, hsize_t *cur_dims, void *op_data);
@@ -155,6 +172,8 @@ typedef herr_t (*H5D_append_cb_t)(hid_t dataset_id, hsize_t *cur_dims, void *op_
  * \param[in,out] operator_data Pointer to any user-defined data associated with
  *                the operation
  * \return \herr_t_iter
+ *
+ * \since 1.10.2
  *
  */
 typedef herr_t (*H5D_operator_t)(void *elem, hid_t type_id, unsigned ndim, const hsize_t *point,
@@ -186,6 +205,8 @@ typedef herr_t (*H5D_operator_t)(void *elem, hid_t type_id, unsigned ndim, const
  *          been returned. The callback function should return zero (0)
  *          to indicate success, and a negative value to indicate failure.
  *
+ * \since 1.10.2
+ *
  */
 typedef herr_t (*H5D_scatter_func_t)(const void **src_buf /*out*/, size_t *src_buf_bytes_used /*out*/,
                                      void *op_data);
@@ -204,7 +225,7 @@ typedef herr_t (*H5D_scatter_func_t)(const void **src_buf /*out*/, size_t *src_b
  * \param[in,out] op_data User-defined pointer to data required by the callback
  *                        function; a pass-through of the \p op_data pointer
  *                        provided with the H5Dgather() function call.
- * \returns \herr_t
+ * \return \herr_t
  *
  * \details The callback function should process, store, or otherwise make use
  *          of the data returned in dst_buf before it returns, because the
@@ -213,6 +234,8 @@ typedef herr_t (*H5D_scatter_func_t)(const void **src_buf /*out*/, size_t *src_b
  *          elements have been passed to the callback in dst_buf. The callback
  *          function should return zero (0) to indicate success, and a negative
  *          value to indicate failure.
+ *
+ * \since 1.10.2
  *
  */
 typedef herr_t (*H5D_gather_func_t)(const void *dst_buf, size_t dst_buf_bytes_used, void *op_data);
@@ -228,12 +251,17 @@ typedef herr_t (*H5D_gather_func_t)(const void *dst_buf, size_t dst_buf_bytes_us
  * \param[in]     size        Chunk size in bytes, 0 if the chunk does not exist
  * \param[in,out] op_data     Pointer to any user-defined data associated with
  *                            the operation.
- * \returns \li Zero (#H5_ITER_CONT) causes the iterator to continue, returning
+ * \return \li Zero (#H5_ITER_CONT) causes the iterator to continue, returning
  *              zero when all elements have been processed.
  *          \li A positive value (#H5_ITER_STOP) causes the iterator to
  *              immediately return that value, indicating short-circuit success.
  *          \li A negative (#H5_ITER_ERROR) causes the iterator to immediately
  *              return that value, indicating failure.
+ *
+ * \callback_note
+ *
+ * \since 1.14.0
+ *
  */
 typedef int (*H5D_chunk_iter_op_t)(const hsize_t *offset, unsigned filter_mask, haddr_t addr, hsize_t size,
                                    void *op_data);
@@ -321,8 +349,8 @@ H5_DLL hid_t H5Dcreate_async(const char *app_file, const char *app_func, unsigne
                              const char *name, hid_t type_id, hid_t space_id, hid_t lcpl_id, hid_t dcpl_id,
                              hid_t dapl_id, hid_t es_id);
 #else
-H5_DLL hid_t  H5Dcreate_async(hid_t loc_id, const char *name, hid_t type_id, hid_t space_id, hid_t lcpl_id,
-                              hid_t dcpl_id, hid_t dapl_id, hid_t es_id);
+H5_DLL hid_t H5Dcreate_async(hid_t loc_id, const char *name, hid_t type_id, hid_t space_id, hid_t lcpl_id,
+                             hid_t dcpl_id, hid_t dapl_id, hid_t es_id);
 #endif
 
 /**
@@ -403,7 +431,7 @@ H5_DLL hid_t H5Dopen2(hid_t loc_id, const char *name, hid_t dapl_id);
 H5_DLL hid_t H5Dopen_async(const char *app_file, const char *app_func, unsigned app_line, hid_t loc_id,
                            const char *name, hid_t dapl_id, hid_t es_id);
 #else
-H5_DLL hid_t  H5Dopen_async(hid_t loc_id, const char *name, hid_t dapl_id, hid_t es_id);
+H5_DLL hid_t H5Dopen_async(hid_t loc_id, const char *name, hid_t dapl_id, hid_t es_id);
 #endif
 
 /**
@@ -443,7 +471,7 @@ H5_DLL hid_t H5Dget_space(hid_t dset_id);
 H5_DLL hid_t H5Dget_space_async(const char *app_file, const char *app_func, unsigned app_line, hid_t dset_id,
                                 hid_t es_id);
 #else
-H5_DLL hid_t  H5Dget_space_async(hid_t dset_id, hid_t es_id);
+H5_DLL hid_t H5Dget_space_async(hid_t dset_id, hid_t es_id);
 #endif
 
 /**
@@ -721,6 +749,8 @@ H5_DLL herr_t H5Dget_chunk_info_by_coord(hid_t dset_id, const hsize_t *offset, u
  * Iterate over all chunked datasets and chunks in a file.
  * \snippet H5D_examples.c H5Ovisit_cb
  *
+ * \callback_note
+ *
  * \since 1.14.0
  *
  */
@@ -834,13 +864,19 @@ H5_DLL haddr_t H5Dget_offset(hid_t dset_id);
  *          be the constant #H5S_ALL, in which case the file dataspace is
  *          used for the memory dataspace and the selection defined with \p
  *          file_space_id is used for the selection within that dataspace.
+ *          \p mem_space_id can also be the constant #H5S_BLOCK, which
+ *          indicates that the buffer provided is a single contiguous block
+ *          of memory, with the same # of elements as specified in the
+ *          \p file_space_id selection, equivalent to a 1-D dataspace
+ *          containing this number of elements and all elements selected.
  *
  *          The number of elements selected in the memory dataspace \Emph{must}
  *          be equal to the number of elements selected in the file dataspace.
  *
  *          The behavior of the library for the various combinations of
- *          valid dataspace identifiers and #H5S_ALL for the \p mem_space_id
- *          and the \p file_space_id parameters is described below:
+ *          valid dataspace identifiers, #H5S_ALL, and #H5S_BLOCK for the \p
+            mem_space_id and the \p file_space_id parameters is described
+            below:
  *
  *          <table>
  *            <tr>
@@ -858,11 +894,20 @@ H5_DLL haddr_t H5Dget_offset(hid_t dset_id);
  *            <tr>
  *              <td>#H5S_ALL</td>
  *              <td>valid dataspace ID</td>
- *              <td>The file dataset's dataspace is used for the memory
+ *              <td>The file dataset's dataspace is used for the file
  *                  dataspace and the selection specified with \p file_space_id
  *                  specifies the selection within it. The combination of the
  *                  file dataset's dataspace and the selection from
  *                  \p file_space_id is used for memory also.</td>
+ *            </tr>
+ *            <tr>
+ *              <td>#H5S_BLOCK</td>
+ *              <td>valid dataspace ID</td>
+ *              <td>The file dataset's dataspace is used for the file
+ *                  dataspace and the selection specified with \p file_space_id
+ *                  specifies the selection within it. The memory buffer is a
+ *                  pointer to a contiguous block of a number of elements equal
+ *                  to the number of elements selected in \p file_space_id.</td>
  *            </tr>
  *            <tr>
  *              <td>valid dataspace ID</td>
@@ -878,6 +923,15 @@ H5_DLL haddr_t H5Dget_offset(hid_t dset_id);
  *                  dataspace and the selection within the memory dataspace
  *                  is set to the "all" selection. The selection within the
  *                  file dataset's dataspace is set to the "all" selection.</td>
+ *            </tr>
+ *            <tr>
+ *              <td>#H5S_BLOCK</td>
+ *              <td>#H5S_ALL</td>
+ *              <td>The selection within the file dataset's dataspace is set to
+ *                  the "all" selection. The memory buffer is a pointer to a
+ *                  contiguous block of a number of elements equal to the number
+ *                  of elements in the file dataset's dataspace
+ *                  extent.</td>
  *            </tr>
  *          </table>
  *
@@ -979,7 +1033,7 @@ H5_DLL herr_t H5Dread_multi_async(size_t count, hid_t dset_id[], hid_t mem_type_
  * \param[in] mem_space_id   Identifier of the memory dataspace
  * \param[in] file_space_id  Identifier of the dataset's dataspace in the file
  * \dxpl_id
- * \param[out] buf           Buffer with data to be written to the file
+ * \param[in] buf           Buffer with data to be written to the file
  *
  * \return \herr_t
  *
@@ -1007,44 +1061,77 @@ H5_DLL herr_t H5Dread_multi_async(size_t count, hid_t dset_id[], hid_t mem_type_
  *          be selected.
  *
  *          \p mem_space_id is used to specify both the memory dataspace
- *          and the selection within that dataspace. mem_space_id can be
+ *          and the selection within that dataspace. \p mem_space_id can be
  *          the constant #H5S_ALL, in which case the file dataspace is
  *          used for the memory dataspace and the selection defined with \p
  *          file_space_id is used for the selection within that dataspace.
+ *          \p mem_space_id can also be the constant #H5S_BLOCK, which
+ *          indicates that the buffer provided is a single contiguous block
+ *          of memory, with the same # of elements as specified in the
+ *          \p file_space_id selection, equivalent to a 1-D dataspace
+ *          containing this number of elements and all elements selected.
  *
  *          The behavior of the library for the various combinations of
- *          valid dataspace IDs and #H5S_ALL for the mem_space_id and
- *          thefile_space_id parameters is described below:
+ *          valid dataspace IDs, #H5S_ALL, and #H5S_BLOCK for the \p
+            mem_space_id and the \p file_space_id parameters is described
+            below:
  *
  *          <table>
- *          <tr><th>\c mem_space_id</th>
- *          <th>\c file_space_id</th>
- *          <th>Behavior</th></tr>
- *          <tr><td>valid dataspace ID</td>
+ *            <tr>
+ *              <th>\c mem_space_id</th>
+ *              <th>\c file_space_id</th>
+ *              <th>Behavior</th>
+ *            </tr>
+ *            <tr>
+ *              <td>valid dataspace ID</td>
  *              <td>valid dataspace ID</td>
  *              <td>\p mem_space_id specifies the memory dataspace and the
  *                  selection within it. \p file_space_id specifies the
- *                  selection within the file dataset's dataspace.</td></tr>
- *          <tr><td>#H5S_ALL</td>
+ *                  selection within the file dataset's dataspace.</td>
+ *            </tr>
+ *            <tr>
+ *              <td>#H5S_ALL</td>
  *              <td>valid dataspace ID</td>
- *              <td>The file dataset's dataspace is used for the memory
+ *              <td>The file dataset's dataspace is used for the file
  *                  dataspace and the selection specified with \p file_space_id
  *                  specifies the selection within it. The combination of the
  *                  file dataset's dataspace and the selection from \p
- *                  file_space_id is used for memory also. valid dataspace
- *                  ID</td></tr>
- *          <tr><td>valid dataspace ID</td>
+ *                  file_space_id is used for memory also.</td>
+ *            </tr>
+ *            <tr>
+ *              <td>#H5S_BLOCK</td>
+ *              <td>valid dataspace ID</td>
+ *              <td>The file dataset's dataspace is used for the file
+ *                  dataspace and the selection specified with \p file_space_id
+ *                  specifies the selection within it. The memory buffer is a
+ *                  pointer to a contiguous block of a number of elements equal
+ *                  to the number of elements selected in \p file_space_id.</td>
+ *            </tr>
+ *            <tr>
+ *              <td>valid dataspace ID</td>
  *              <td>#H5S_ALL</td>
  *              <td>\p mem_space_id specifies the memory dataspace and the
  *                  selection within it. The selection within the file
- *                  dataset's dataspace is set to "all" selection.</td></tr>
- *          <tr><td>#H5S_ALL</td>
+ *                  dataset's dataspace is set to "all" selection.</td>
+ *            </tr>
+ *            <tr>
+ *              <td>#H5S_ALL</td>
  *              <td>#H5S_ALL</td>
  *              <td>The file dataset's dataspace is used for the memory
  *                  dataspace and the selection within the memory dataspace is
  *                  set to the "all" selection. The selection within the file
  *                  dataset's dataspace is set to the "all"
- *                  selection.</td></tr>
+ *                  selection.</td>
+ *            </tr>
+ *            <tr>
+ *              <td>#H5S_BLOCK</td>
+ *              <td>#H5S_ALL</td>
+ *              <td>The selection within the file dataset's dataspace is set to
+ *                  the "all" selection. The memory buffer is a pointer to a
+ *                  contiguous block of a number of elements equal to the number
+ *                  of elements in the file dataset's dataspace
+ *                  extent.</td>
+ *            </tr>
  *          </table>
  *          Setting an "all" selection indicates that the entire dataspace,
  *          as defined by the current dimensions of a dataspace, will
@@ -1208,14 +1295,28 @@ H5_DLL herr_t H5Dwrite_multi_async(size_t count, hid_t dset_id[], hid_t mem_type
  *          \p buf is the memory buffer containing data to be written to
  *          the chunk in the file.
  *
- * \attention Exercise caution when using H5Dread_chunk() and
+ *          The data in \p buf must encode an entire chunk. Before
+ *          filtering, a chunk always holds every element covered by the
+ *          chunk dimensions, so its size in bytes is the product of the
+ *          chunk dimensions and the datatype size. This is also true of
+ *          partial edge chunks, which extend past the current extent of
+ *          the dataspace: the elements outside the dataspace must still be
+ *          present, and are normally set to the fill value. If no filters
+ *          are applied to the chunk, \p data_size must equal the full chunk
+ *          size. If filters are applied, reversing them on \p buf must
+ *          produce exactly the full chunk size. A chunk that encodes only
+ *          the elements inside the dataspace is not a valid chunk.
+ *          H5Dwrite_chunk() does not verify the contents of \p buf, so the
+ *          caller is responsible for meeting these requirements.
+ *
+ * \attention Exercise caution when using H5Dread_chunk2() and
  *          H5Dwrite_chunk(), as they read and write data chunks directly
  *          in a file. H5Dwrite_chunk() bypasses hyperslab selection, the
  *          conversion of data from one datatype to another, and the filter
  *          pipeline to write the chunk. Developers should have experience
  *          with these processes before using this function.
  *
- * \note    H5Dread_chunk() and H5Dwrite_chunk() are currently not supported
+ * \note    H5Dread_chunk2() and H5Dwrite_chunk() are currently not supported
  *          with parallel HDF5 and do not support variable-length types.
  *
  * \since 1.10.2
@@ -1236,11 +1337,12 @@ H5_DLL herr_t H5Dwrite_chunk(hid_t dset_id, hid_t dxpl_id, uint32_t filters, con
  * \param[in]  offset   Logical position of the chunk's first element in the
  *                      dataspace
  * \param[in,out]  filters  Mask for identifying the filters in use
- * \param[out]  buf     Buffer containing data to be read from the chunk
+ * \param[out]  buf     Buffer to receive data read from the chunk
+ * \param[in,out]  buf_size   Size of buf in bytes
  *
  * \return \herr_t
  *
- * \details H5Dread_chunk() reads a raw data chunk as specified by
+ * \details H5Dread_chunk2() reads a raw data chunk as specified by
  *          its logical offset \p offset in a chunked dataset \p dset_id
  *          from the dataset in the file into the application memory
  *          buffer \p buf. The data in \p buf is read directly from the
@@ -1263,22 +1365,31 @@ H5_DLL herr_t H5Dwrite_chunk(hid_t dset_id, hid_t dxpl_id, uint32_t filters, con
  *          \p buf is the memory buffer containing the chunk read from
  *          the dataset in the file.
  *
- * \attention Exercise caution when using H5Dread_chunk() and
+ *          \p buf_size must be passed as a pointer to a variable holding the
+ *          allocated size, in bytes, of the memory buffer \p buf. On exit,
+ *          \p *buf_size is set to the buffer size needed to read the chunk, which
+ *          is the same as the size of the chunk on disk. If the value of
+ *          \p *buf_size passed in was insufficient to read the entire, chunk, no
+ *          data is read. \p buf may be passed as NULL as long as \p *buf_size
+ *          is 0. \p filters is always set by this function even if the chunk
+ *          was not read.
+ *
+ * \attention Exercise caution when using H5Dread_chunk2() and
  *          H5Dwrite_chunk(), as they read and write data chunks directly
  *          in a file. H5Dwrite_chunk() bypasses hyperslab selection, the
  *          conversion of data from one datatype to another, and the filter
  *          pipeline to write the chunk. Developers should have experience
  *          with these processes before using this function. Please see
- *          Using the Direct Chunk Write Function for more information.
+ *          \ref subsec_hldo_direct_chunk_using for more information.
  *
- * \note H5Dread_chunk() and H5Dwrite_chunk() are currently not supported
+ * \note H5Dread_chunk2() and H5Dwrite_chunk() are currently not supported
  *       with parallel HDF5 and do not support variable-length datatypes.
  *
- * \since 1.10.2
+ * \since 2.0.0
  *
  */
-H5_DLL herr_t H5Dread_chunk(hid_t dset_id, hid_t dxpl_id, const hsize_t *offset, uint32_t *filters,
-                            void *buf);
+H5_DLL herr_t H5Dread_chunk2(hid_t dset_id, hid_t dxpl_id, const hsize_t *offset, uint32_t *filters,
+                             void *buf, size_t *buf_size);
 
 /**
  * --------------------------------------------------------------------------
@@ -1308,6 +1419,8 @@ H5_DLL herr_t H5Dread_chunk(hid_t dset_id, hid_t dxpl_id, const hsize_t *offset,
  *
  * \warning   Modifying the selection of \p space_id during iteration
  *            will lead to undefined behavior.
+ *
+ * \callback_note
  *
  * \since 1.10.2
  *
@@ -1597,6 +1710,8 @@ H5_DLL herr_t H5Dscatter(H5D_scatter_func_t op, void *op_data, hid_t type_id, hi
  *          in \p dst_buf. The callback function should return zero (0)
  *          to indicate success, and a negative value to indicate failure.
  *
+ * \callback_note
+ *
  * \since 1.10.2
  *
  */
@@ -1678,20 +1793,27 @@ H5_DLL herr_t H5Dget_chunk_index_type(hid_t did, H5D_chunk_index_t *idx_type);
  */
 #ifndef H5_NO_DEPRECATED_SYMBOLS
 
-/* Macros */
+/** v1 B-tree index \since 1.10.0 */
 #define H5D_CHUNK_BTREE H5D_CHUNK_IDX_BTREE
 
 /* Formerly used to support the H5DOread/write_chunk() API calls.
  * These symbols are no longer used in the library.
  */
 /* Property names for H5DOwrite_chunk */
-#define H5D_XFER_DIRECT_CHUNK_WRITE_FLAG_NAME     "direct_chunk_flag"
-#define H5D_XFER_DIRECT_CHUNK_WRITE_FILTERS_NAME  "direct_chunk_filters"
-#define H5D_XFER_DIRECT_CHUNK_WRITE_OFFSET_NAME   "direct_chunk_offset"
+/** Direct chunk write flag \deprecated As H5DOwrite_chunk was deprecated */
+#define H5D_XFER_DIRECT_CHUNK_WRITE_FLAG_NAME "direct_chunk_flag"
+/** Direct chunk write filters flag \deprecated As H5DOwrite_chunk was deprecated */
+#define H5D_XFER_DIRECT_CHUNK_WRITE_FILTERS_NAME "direct_chunk_filters"
+/** Direct chunk write offset flag \deprecated As H5DOwrite_chunk was deprecated */
+#define H5D_XFER_DIRECT_CHUNK_WRITE_OFFSET_NAME "direct_chunk_offset"
+/** Direct chunk write datasize flag \deprecated As H5DOwrite_chunk was deprecated */
 #define H5D_XFER_DIRECT_CHUNK_WRITE_DATASIZE_NAME "direct_chunk_datasize"
 /* Property names for H5DOread_chunk */
-#define H5D_XFER_DIRECT_CHUNK_READ_FLAG_NAME    "direct_chunk_read_flag"
-#define H5D_XFER_DIRECT_CHUNK_READ_OFFSET_NAME  "direct_chunk_read_offset"
+/** Direct chunk read flag \deprecated As H5DOread_chunk was deprecated */
+#define H5D_XFER_DIRECT_CHUNK_READ_FLAG_NAME "direct_chunk_read_flag"
+/** Direct chunk read offset flag \deprecated As H5DOread_chunk was deprecated */
+#define H5D_XFER_DIRECT_CHUNK_READ_OFFSET_NAME "direct_chunk_read_offset"
+/** Direct chunk read filters flag \deprecated As H5DOread_chunk was deprecated */
 #define H5D_XFER_DIRECT_CHUNK_READ_FILTERS_NAME "direct_chunk_read_filters"
 
 /* Typedefs */
@@ -1737,7 +1859,7 @@ H5_DLL herr_t H5Dget_chunk_index_type(hid_t did, H5D_chunk_index_t *idx_type);
  *          name is not limited.
  *
  *          \p dcpl_id is an #H5P_DATASET_CREATE property list created with \p
- *          H5reate1() and initialized with various property list functions
+ *          H5Dcreate1() and initialized with various property list functions
  *          described in Property List Interface.
  *
  *          H5Dcreate() and H5Dcreate_anon() return an error if the dataset's
@@ -1831,7 +1953,7 @@ H5_DLL hid_t H5Dopen1(hid_t loc_id, const char *name);
  *          used if the dataset dimension sizes are to be reduced.
  *
  * \version 1.8.0 Function deprecated in this release. Parameter size
- *                syntax changed to \Code{const hsize_t size[]} in this release.
+ *                syntax changed to \TText{const hsize_t size[]} in this release.
  * \since 1.0.0
  *
  */
@@ -1873,6 +1995,75 @@ H5_DLL herr_t H5Dextend(hid_t dset_id, const hsize_t size[]);
  *
  */
 H5_DLL herr_t H5Dvlen_reclaim(hid_t type_id, hid_t space_id, hid_t dxpl_id, void *buf);
+/**
+ * --------------------------------------------------------------------------
+ * \ingroup H5D
+ *
+ * \brief Reads a raw data chunk directly from a dataset in a file into
+ * a buffer
+ *
+ * \dset_id
+ * \dxpl_id
+ * \param[in]  offset   Logical position of the chunk's first element in the
+ *                      dataspace
+ * \param[in,out]  filters  Mask for identifying the filters in use
+ * \param[out]  buf     Buffer to receive data read from the chunk
+ *
+ * \return \herr_t
+ *
+ * \deprecation_note{H5Dread_chunk2() or the macro H5Dread_chunk()}
+ *
+ * \details H5Dread_chunk1() reads a raw data chunk as specified by
+ *          its logical offset \p offset in a chunked dataset \p dset_id
+ *          from the dataset in the file into the application memory
+ *          buffer \p buf. The data in \p buf is read directly from the
+ *          file bypassing the library's internal data transfer pipeline,
+ *          including filters.
+ *
+ *          \p offset is an array specifying the logical position of the
+ *          first element of the chunk in the dataset's dataspace. The
+ *          length of the \p offset array must equal the number of dimensions,
+ *          or rank, of the dataspace. The values in \p offset must not exceed
+ *          the dimension limits and must specify a point that falls on
+ *          a dataset chunk boundary.
+ *
+ *          The mask \p filters indicates which filters were used when the
+ *          chunk was written. A zero value (all bits 0) indicates that all
+ *          enabled filters are applied on the chunk. A filter is skipped if
+ *          the bit corresponding to the filter's position in the pipeline
+ *          (0 ≤ position < 32) is turned on.
+ *
+ *          \p buf is the memory buffer containing the chunk read from
+ *          the dataset in the file.
+ *
+ * \attention It is strongly recommended to use H5Dread_chunk2() instead of this
+ *          function due to the potential for memory corruption. During the
+ *          typical usage pattern of this function, the application has no way
+ *          of knowing the size of the chunk on disk, or even a maximum size
+ *          (filters can increase the size of a chunk). The library also has no
+ *          way of knowing the size of \p buf, so there is a potential for the
+ *          library to write past the end of the buffer. The only general way to
+ *          avoid this problem, besides upgrading to H5Dread_chunk2(), is to
+ *          query the chunk size beforehand, which can be expensive.
+ *
+ * \attention Exercise caution when using H5Dread_chunk1() and
+ *          H5Dwrite_chunk(), as they read and write data chunks directly
+ *          in a file. H5Dwrite_chunk() bypasses hyperslab selection, the
+ *          conversion of data from one datatype to another, and the filter
+ *          pipeline to write the chunk. Developers should have experience
+ *          with these processes before using this function. Please see
+ *          \ref subsec_hldo_direct_chunk_using for more information.
+ *
+ * \note H5Dread_chunk1() and H5Dwrite_chunk() are currently not supported
+ *       with parallel HDF5 and do not support variable-length datatypes.
+ *
+ * \version 2.0.0 Function was deprecated
+ *
+ * \since 1.10.2
+ *
+ */
+H5_DLL herr_t H5Dread_chunk1(hid_t dset_id, hid_t dxpl_id, const hsize_t *offset, uint32_t *filters,
+                             void *buf);
 
 #endif /* H5_NO_DEPRECATED_SYMBOLS */
 
