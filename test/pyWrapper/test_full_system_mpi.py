@@ -360,6 +360,130 @@ def test_point_probe_at_mpi_interface_is_written_once(tmp_path, ranks, flags, pl
     _assert_point_outputs_match_serial(serial, parallel)
 
 
+_BULK_CASE_FOLDER = os.path.join(CASES_FOLDER, "bulk_current_four_probes")
+_BULK_CASE_NAME = "bulk_currents_X_oriented"
+_BULK_SHIPPED_PROBES = ["BC_LL", "BC_LU", "BC_UL", "BC_UU"]
+# Bulk-current probes in the x=4 plane of the 8x44x44 case, whose z-span
+# crosses the rank cuts: z=22 with 2 ranks, and z=15 and z=30 with 3 ranks.
+# The x-oriented source runs through cell (y, z) = (23, 23).
+_BULK_SPLIT_PROBES = {
+    # Encloses the source, spans cells z=20..23 across the 2-rank cut.
+    "BC_CUT": [[4, 20, 20], [4, 24, 24]],
+    # Encloses the source, spans cells z=12..33 across every cut.
+    "BC_WIDE": [[4, 18, 12], [4, 28, 34]],
+    # Same z-span as BC_WIDE but away from the source: carries no current.
+    "BC_EMPTY": [[4, 2, 12], [4, 6, 34]],
+}
+
+
+def _stage_bulk_case(tmp_path: Path, case_name=_BULK_CASE_NAME, extra_probes=None) -> Path:
+    """Copy a bulk-current case, optionally adding probes crossing the MPI cuts."""
+    case = json.loads(Path(_BULK_CASE_FOLDER, case_name + ".fdtd.json").read_text())
+    elements = case["mesh"]["elements"]
+    probes = case["probes"]
+    domain = copy.deepcopy(probes[0]["domain"])
+    for index, (name, interval) in enumerate((extra_probes or {}).items()):
+        # Ids chosen not to clash with those of the shipped case.
+        element_id = 100 + index
+        elements.append({"id": element_id, "type": "cell", "intervals": [interval]})
+        probes.append(
+            {
+                "name": name,
+                "type": "bulkCurrent",
+                "field": "electric",
+                "elementIds": [element_id],
+                "domain": copy.deepcopy(domain),
+            }
+        )
+
+    case_dir = tmp_path / "case"
+    case_dir.mkdir()
+    shutil.copy(os.path.join(_BULK_CASE_FOLDER, "gauss.exc"), case_dir)
+    input_path = case_dir / (case_name + ".fdtd.json")
+    input_path.write_text(json.dumps(case, indent=2))
+    return input_path
+
+
+def _run_bulk_case(input_path: Path, folder: Path, probe_names, mpi_command=None) -> dict:
+    folder.mkdir()
+    for path in input_path.parent.iterdir():
+        shutil.copy(path, folder)
+    solver = FDTD(
+        input_filename=str(folder / input_path.name),
+        path_to_exe=SEMBA_EXE,
+        mpi_command=mpi_command,
+    )
+    solver.run()
+    assert solver.hasFinishedSuccessfully()
+    return {name: Probe(_get_solved_probe_folder(solver, name)).data for name in probe_names}
+
+
+def _assert_bulk_outputs_match_serial(serial, parallel):
+    for name, expected in serial.items():
+        got = parallel[name]
+        np.testing.assert_allclose(
+            got["time"].to_numpy(), expected["time"].to_numpy(), err_msg=name
+        )
+        assert_allclose_to_peak(
+            got["current"].to_numpy(),
+            expected["current"].to_numpy(),
+            peak_tolerance=1e-5,
+            err_msg=name,
+        )
+
+
+@no_mpi_skip
+@pytest.mark.mpi
+@pytest.mark.probes
+@pytest.mark.nodal_source
+@pytest.mark.parametrize("ranks", [2, 3])
+def test_bulk_current_probe_split_across_mpi_ranks(tmp_path, ranks):
+    """Bulk-current probes crossing rank cuts must match the serial run.
+
+    Each rank integrates the magnetic field over the part of the probe
+    contour it owns, and the parts are summed with MPI_Allreduce.
+    """
+    input_path = _stage_bulk_case(tmp_path, extra_probes=_BULK_SPLIT_PROBES)
+    probe_names = _BULK_SHIPPED_PROBES + list(_BULK_SPLIT_PROBES)
+    serial = _run_bulk_case(input_path, tmp_path / "serial", probe_names)
+    parallel = _run_bulk_case(
+        input_path, tmp_path / f"mpi_{ranks}", probe_names, mpi_command=f"mpirun -np {ranks}"
+    )
+
+    _assert_bulk_outputs_match_serial(serial, parallel)
+
+    # Every probe enclosing the source sees its current, whole or split. The
+    # wider contours also enclose some displacement current, hence the margin.
+    source_current = serial["BC_UU"]["current"].to_numpy()
+    peak = np.max(np.abs(source_current))
+    assert peak > 0
+    for name in ("BC_CUT", "BC_WIDE"):
+        current = parallel[name]["current"].to_numpy()
+        assert np.corrcoef(source_current, current)[0, 1] > 0.99, name
+        assert np.max(np.abs(current)) == pytest.approx(peak, rel=0.05), name
+    assert np.max(np.abs(parallel["BC_EMPTY"]["current"].to_numpy())) < 1e-2 * peak
+
+
+@no_mpi_skip
+@pytest.mark.mpi
+@pytest.mark.probes
+@pytest.mark.nodal_source
+@pytest.mark.parametrize("orientation", ["X", "Y", "Z"])
+def test_bulk_current_four_probes_match_serial_on_two_ranks(tmp_path, orientation):
+    """The shipped four-probe cases cut at z=22 must match the serial run.
+
+    The Y-oriented probes span the cut and the X-oriented ones touch it;
+    the Z-oriented probes lie on a single plane of the lower rank.
+    """
+    input_path = _stage_bulk_case(tmp_path, f"bulk_currents_{orientation}_oriented")
+    serial = _run_bulk_case(input_path, tmp_path / "serial", _BULK_SHIPPED_PROBES)
+    parallel = _run_bulk_case(
+        input_path, tmp_path / "mpi_2", _BULK_SHIPPED_PROBES, mpi_command="mpirun -np 2"
+    )
+
+    _assert_bulk_outputs_match_serial(serial, parallel)
+
+
 def _movie_frames(run_dir: Path):
     frames = {}
     for h5_path in sorted(run_dir.glob("*_movie_*/*.h5")):
