@@ -943,6 +943,9 @@ def test_conformal_sgbc_shielding_effectiveness(tmp_path):
 
     assert np.allclose(fdtd_s21_db, anal_s21_db, rtol=0.05)
 
+# The sheet is fed by wire generators, which only the MTLN wire model places.
+@no_mtln_skip
+@pytest.mark.mtln
 @pytest.mark.sgbc
 @pytest.mark.probes
 @pytest.mark.conformal
