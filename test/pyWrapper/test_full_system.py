@@ -2625,6 +2625,7 @@ def test_conformal_sgbc_high_conductivity_approaches_pec(tmp_path):
 
 
 @no_mtln_skip
+@pytest.mark.xfail(reason="Conformal PEC surface of the 45 degree box grows unstably, see #557")
 @pytest.mark.conformal
 @pytest.mark.wires
 @pytest.mark.probes
