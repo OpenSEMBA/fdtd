@@ -2567,24 +2567,60 @@ def test_conformal_sgbc_axes_directions_and_winding(
 @pytest.mark.planewave
 @pytest.mark.probes
 def test_conformal_sgbc_high_conductivity_approaches_pec(tmp_path):
+    """A thick, highly conductive SGBC reflects like the analytic slab, relative to a PEC sheet."""
     fn = CASES_FOLDER + 'conformal_surface/conformal_surface_midcell.fdtd.json'
-    solver = FDTD(fn, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
-    solver['materials'][0] = {
+    thickness = 0.01
+    conductivity = 100.0
+
+    def run(folder_name, material=None):
+        folder = tmp_path/folder_name
+        folder.mkdir()
+        solver = FDTD(fn, path_to_exe=SEMBA_EXE, run_in_folder=folder)
+        if material is not None:
+            solver['materials'][0] = material
+        solver.run()
+        left = Probe(_get_solved_probe_folder(solver, 'left'))
+        right = Probe(_get_solved_probe_folder(solver, 'right'))
+        incident = left['incident'].to_numpy()
+        reflected = left['field'].to_numpy()-incident
+        transmitted = right['field'].to_numpy()
+        return left['time'].to_numpy(), incident, reflected, transmitted
+
+    # The case's own material is a PEC sheet: it calibrates the reflection the
+    # probes measure for a perfect reflector.
+    _, _, pec_reflected, _ = run('pec')
+    time, incident, reflected, transmitted = run('sgbc', {
         'id': 1,
         'name': 'high-conductivity conformal SGBC',
         'type': 'multilayeredSurface',
         'layers': [{
-            'thickness': 0.01,
-            'electricConductivity': 100.0,
+            'thickness': thickness,
+            'electricConductivity': conductivity,
         }],
-    }
-    solver.run()
-    left = Probe(_get_solved_probe_folder(solver, 'left'))
-    right = Probe(_get_solved_probe_folder(solver, 'right'))
-    incident = left['incident'].to_numpy()
-    reflection = np.linalg.norm(left['field'].to_numpy()-incident)/np.linalg.norm(incident)
-    transmission = np.linalg.norm(right['field'].to_numpy())/np.linalg.norm(incident)
-    assert reflection > 0.98
+    })
+    assert np.all(np.isfinite(reflected))
+    assert np.all(np.isfinite(transmitted))
+
+    # The slab is several skin depths thick, so it is a good conductor rather
+    # than a thin sheet: S11 of the slab in free space at normal incidence.
+    n_fft = 8*time.size
+    frequencies = np.fft.rfftfreq(n_fft, time[1]-time[0])
+    frequencies[0] = frequencies[1]
+    omega = 2*np.pi*frequencies
+    complex_permittivity = epsilon_0 - 1j*conductivity/omega
+    k = omega*np.sqrt(mu_0*complex_permittivity)
+    eta = np.sqrt(mu_0/complex_permittivity)
+    eta_0 = np.sqrt(mu_0/epsilon_0)
+    a = np.cos(k*thickness)
+    b = 1j*eta*np.sin(k*thickness)
+    c_term = 1j*np.sin(k*thickness)/eta
+    s11 = (b/eta_0 - c_term*eta_0)/(2*a + b/eta_0 + c_term*eta_0)
+    analytic_reflected = np.fft.irfft(s11*np.fft.rfft(incident, n_fft), n_fft)
+    analytic_reflection = np.linalg.norm(analytic_reflected)/np.linalg.norm(incident)
+
+    reflection = np.linalg.norm(reflected)/np.linalg.norm(pec_reflected)
+    transmission = np.linalg.norm(transmitted)/np.linalg.norm(incident)
+    assert np.isclose(reflection, analytic_reflection, rtol=0.01)
     assert transmission < 0.01
 
 
