@@ -5936,7 +5936,17 @@ contains
             do k = 1, conformal_media%edge_media(j)%size
                cell(:) = conformal_media%edge_media(j)%edges(k)%cell(:)
                direction = conformal_media%edge_media(j)%edges(k)%direction
-               accept_edge(k) = edgeInMediaArray(media, direction, cell) .and. edgeInLocalAlloc(direction, cell) .and. .not. (is_sgbc)
+               accept_edge(k) = edgeInMediaArray(media, direction, cell) .and. edgeInLocalAlloc(direction, cell)
+               if (accept_edge(k) .and. is_sgbc) then
+                  select case (direction)
+                  case (E_X); existing_edge_media = media%sggMiEx(cell(1), cell(2), cell(3))
+                  case (E_Y); existing_edge_media = media%sggMiEy(cell(1), cell(2), cell(3))
+                  case (E_Z); existing_edge_media = media%sggMiEz(cell(1), cell(2), cell(3))
+                  case default; existing_edge_media = 0
+                  end select
+                  ! An SGBC sheet only claims an edge that no higher-priority medium owns.
+                  accept_edge(k) = sgg%Med(existing_edge_media)%Priority <= prior_CS
+               end if
                if (accept_edge(k)) accepted_edges = accepted_edges + 1
             end do
             allocate(combined_edges(previous_edges + accepted_edges))
