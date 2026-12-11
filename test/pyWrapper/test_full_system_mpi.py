@@ -1,4 +1,5 @@
 import copy
+import re
 from pathlib import Path
 
 from test.utils.utils import *
@@ -288,8 +289,28 @@ def _read_point_probe_outputs(run_dir: Path):
     return outputs
 
 
+def _probe_field(name):
+    """'E' or 'H', as encoded in a point probe file name such as case.fdtd_p2ey_Ey_2_2_2_tm.dat."""
+    match = re.search(r"_([EH])[xyz]_\d+_\d+_\d+_tm\.dat$", name)
+    assert match, f"{name}: not a point probe output name"
+    return match.group(1)
+
+
+def _field_peaks(*runs):
+    """Largest absolute sample of the electric and of the magnetic point probes over all runs."""
+    peaks = {}
+    for outputs in runs:
+        for name, samples in outputs.items():
+            field = _probe_field(name)
+            peaks[field] = max(peaks.get(field, 0.0), float(np.max(np.abs(samples[:, 1]))))
+    return peaks
+
+
 def _assert_point_outputs_match_serial(serial, parallel, peak_tolerance=None):
     assert set(parallel) == set(serial), sorted(set(parallel) ^ set(serial))
+    # Weak channels (e.g. cross-polar probes on a symmetry axis) hold only round-off, so their own
+    # peak is no yardstick: the tolerance is relative to the strongest probe of the same field.
+    field_peaks = _field_peaks(serial, parallel) if peak_tolerance is not None else None
     for name, expected in serial.items():
         got = parallel[name]
         assert got.shape == expected.shape, f"{name}: {got.shape} != {expected.shape}"
@@ -298,7 +319,13 @@ def _assert_point_outputs_match_serial(serial, parallel, peak_tolerance=None):
         if peak_tolerance is None:
             assert np.allclose(got[:, 1], expected[:, 1], rtol=1e-6, atol=1e-12), name
         else:
-            assert_allclose_to_peak(got[:, 1], expected[:, 1], peak_tolerance=peak_tolerance, err_msg=name)
+            assert_allclose_to_peak(
+                got[:, 1],
+                expected[:, 1],
+                peak_tolerance=peak_tolerance,
+                err_msg=name,
+                scale=field_peaks[_probe_field(name)],
+            )
 
 
 @no_mpi_skip
@@ -426,8 +453,10 @@ def _assert_conformal_mpi_matches_serial(tmp_path, input_path, case_name, ranks,
     _run_point_probe_case(input_path, parallel_dir, mpi_command=f"mpirun -np {ranks}", flags=flags)
     parallel = _read_conformal_probe_outputs(parallel_dir, case_name)
 
-    # gcc and ifx builds match the serial run bitwise, but Intel fast-math with per-CPU SVML
-    # dispatch leaves round-off differences (~1e-6 of peak) on some runners; exchange bugs are O(1).
+    # gcc and double-precision builds match the serial run bitwise. Intel single precision does not:
+    # -fp-model fast=2w divides through reciprocal approximations (-prec-div restores bitwise equality),
+    # so the rank split moves the strong probes by ~1e-7 of their peak and the cross-polar round-off
+    # probes (~1e-9 of it) by O(1) of their own peak. A missing exchange moves the signal by ~1e-2.
     _assert_point_outputs_match_serial(serial, parallel, peak_tolerance=1e-5)
 
 
