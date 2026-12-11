@@ -1,0 +1,100 @@
+{
+  "_format": "FDTD Input file",
+  "general": {
+    "timeStep": 1.5e-11,
+    "numberOfSteps": 20000,
+    "additionalArguments": ""
+  },
+  "boundary": {
+    "xLower": {
+      "type": "periodic"
+    },
+    "xUpper": {
+      "type": "periodic"
+    },
+    "yLower": {
+      "type": "periodic"
+    },
+    "yUpper": {
+      "type": "periodic"
+    },
+    "zLower": {
+      "type": "pec"
+    },
+    "zUpper": {
+      "type": "pml"
+    }
+  },
+  "materials": [
+    { "name": "PEC", "id": 1,
+      "type": "pec"
+    },
+    { "name": "Wire_material", "id": 2,
+      "radius": 0.001,
+      "resistancePerMeter": 0.0,
+      "inductancePerMeter": 0.0,
+      "type": "wire"
+    }
+  ],
+  "materialAssociations": [
+    { "materialId": 1,
+      "elementIds": [2, 1]
+    }
+  ],
+  "sources": [
+    { "name": "nodalSource",
+      "type": "nodalSource",
+      "magnitudeFile": "source.exc",
+      "elementIds": [4]
+    }
+  ],
+  "probes": [
+    { "name": "Point_probe",
+      "type": "point",
+      "field": "electric",
+      "elementIds": [3],
+      "directions": ["x", "y", "z"],
+      "domain": {
+        "type": "time"
+      }
+    }
+  ],
+  "mesh": {
+    "grid": {
+      "numberOfCells": [10, 10, 10],
+      "steps": {
+        "x": [0.01],
+        "y": [0.01],
+        "z": [0.01]
+      },
+      "origin": [0.1, 0.06, 0.15]
+    },
+    "coordinates": [
+      { "id": 1, "relativePosition": [5, 5, 0] }
+    ],
+    "elements": [
+      { "id": 1, "name": "PlaneBottom",
+        "type": "cell",
+        "intervals": [
+          [[10, 10, 0], [0, 0, 0]]
+        ]
+      },
+      { "id": 2, "name": "PlaneTop",
+        "type": "cell",
+        "intervals": [
+          [[0, 0, 1], [10, 10, 1]]
+        ]
+      },
+      { "id": 3, "name": "Point_probe",
+        "type": "node",
+        "coordinateIds": [1]
+      },
+      { "id": 4, "name": "Generator",
+        "type": "cell",
+        "intervals": [
+          [[5, 5, 0], [5, 5, 1]]
+        ]
+      }
+    ]
+  }
+}
