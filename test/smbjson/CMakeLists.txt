@@ -48,6 +48,9 @@ target_link_libraries(smbjson_test_fortran
 
     ${JSONFORTRAN_LIB}
 )
+if(SEMBA_FDTD_ENABLE_MTLN)
+    target_link_libraries(smbjson_test_fortran mtlnsolver)
+endif()
 
 add_library(smbjson_tests "smbjson_tests.cpp")
 

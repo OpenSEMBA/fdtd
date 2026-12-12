@@ -24,6 +24,7 @@ contains
       problem = parser%readProblemDescription()
 
 #ifdef CompileWithMTLN
+      call buildParsedMTLN(problem)
       call expect_eq_int(err, 1, size(problem%mtln%cables), 'Expected one parsed MTLN cable')
       select type(cable => problem%mtln%cables(1)%ptr)
       type is (unshielded_multiwire_t)
@@ -70,6 +71,7 @@ contains
       problem = parser%readProblemDescription()
 
 #ifdef CompileWithMTLN
+      call buildParsedMTLN(problem)
       call expect_eq_int(err, 1, size(problem%mtln%cables), 'Expected one parsed MTLN cable')
       select type(cable => problem%mtln%cables(1)%ptr)
       type is (unshielded_multiwire_t)

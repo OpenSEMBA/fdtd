@@ -13,6 +13,7 @@ integer function test_read_mtln() bind (C) result(err)
    expected = expectedProblemDescription()
    parser = parser_t(filename)
    problem = parser%readProblemDescription()
+   call buildParsedMTLN(problem)
    call expect_eq(err, expected, problem)
 contains
    function expectedProblemDescription() result (expected)
