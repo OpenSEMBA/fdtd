@@ -196,12 +196,16 @@ contains
       ! Conformal elements
       res%conformalRegs = this%readConformalRegions()
 
-      ! Thin elements
+      ! Thin elements: the wire flavour chooses which wire model is read.
+      if (trim(res%general%wireFlavour) == J_GEN_WIRE_FLAVOUR_MTLN) then
 #ifdef CompileWithMTLN
-      res%mtln = this%readMTLN()
+         res%mtln = this%readMTLN()
 #else
-      call this%readThinWires(res%tWires, res%sonda)
+         call log_msg(LOG_FATAL, 'SMBJSON', 'wireFlavour "mtln": binary compiled without MTLN')
 #endif
+      else
+         call this%readThinWires(res%tWires, res%sonda)
+      end if
       res%tSlots = this%readThinSlots()
 
 
@@ -618,6 +622,7 @@ contains
       res%mtlnProblem = this%getLogicalAt(this%root, J_GENERAL//'.'//J_GEN_MTLN_PROBLEM, default = .false.)
       res%restartFlushMinutes = this%getIntAt(this%root, J_GENERAL//'.'//J_GEN_RESTART_FLUSH_MINUTES, default = 0)
       if (res%restartFlushMinutes < 0) call log_msg(LOG_FATAL, 'SMBJSON', 'restartFlushMinutes cannot be negative')
+      res%wireFlavour = this%getStrAt(this%root, J_GENERAL//'.'//J_GEN_WIRE_FLAVOUR, default = J_GEN_WIRE_FLAVOUR_DEFAULT)
    end function
 
    function readMediaMatrix(this) result(res)
@@ -2481,7 +2486,6 @@ contains
          end do
       end if
 
-#ifndef CompileWithMTLN
       ! Classic wire probes refer to the solver node numbering generated above.
       block
          type(json_value), pointer :: allProbes
@@ -2511,7 +2515,6 @@ contains
       do i = 1, size(sonda%collection)
          sonda%len_cor_max = max(sonda%len_cor_max, size(sonda%collection(i)%cordinates))
       end do
-#endif
 
    contains
       function readThinWire(cable) result(res)
@@ -2813,7 +2816,6 @@ contains
          isThinWire = .true.
       end function
 
-#ifndef CompileWithMTLN
       function readWireProbe(p) result(res)
          type(MasSonda_t) :: res
          type(json_value), pointer :: p
@@ -2924,7 +2926,6 @@ contains
             end do
          end do
       end function
-#endif
    end subroutine
 
    function getDomain(this, place, path) result(res)
