@@ -37,6 +37,7 @@ add_library(mtlnsolver
 	"circuit.F90"
 	"ngspice_interface.F90"
 	"preprocess.F90"
+	"mtln_build.F90"
 )
 
 target_link_libraries(mtlnsolver PRIVATE

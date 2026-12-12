@@ -19,6 +19,9 @@ module SEMBA_FDTD_m
 
 #ifdef CompileWithSMBJSON
    use smbjson_m, only: fdtdjson_parser_t => parser_t
+#ifdef CompileWithMTLN
+   use mtln_build_m, only: build_mtln
+#endif
 #endif
 
    use Preprocess_m
@@ -935,6 +938,10 @@ contains
          allocate(parsedProblem)
          parsedProblem = parsed_t%readProblemDescription()
          if (isFatalError()) error stop 1
+#ifdef CompileWithMTLN
+         parsedProblem%mtln = build_mtln(parsedProblem%mtlnInput, parsedProblem%despl)
+         if (isFatalError()) error stop 1
+#endif
 #endif
 
       else

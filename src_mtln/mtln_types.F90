@@ -40,6 +40,11 @@ module mtln_types_m
    integer(kind=4), parameter :: DIRECTION_Z_POS   =  3
    integer(kind=4), parameter :: DIRECTION_Z_NEG   =  -3
 
+   integer(kind=4), parameter :: CABLE_TYPE_UNDEFINED             = -1
+   integer(kind=4), parameter :: CABLE_TYPE_WIRE                  =  1
+   integer(kind=4), parameter :: CABLE_TYPE_UNSHIELDED_MULTIWIRE  =  2
+   integer(kind=4), parameter :: CABLE_TYPE_SHIELDED_MULTIWIRE    =  3
+
 
    type parsed_generator_t
       character(len=256) :: path_to_excitation = ""
@@ -262,6 +267,77 @@ module mtln_types_m
       private
       procedure :: mtln_eq
       generic, public :: operator(==) => mtln_eq
+   end type
+
+   ! Input types: the MTLN description as read from the input file, before
+   ! it is turned into an mtln_t by mtln_build_m. They hold plain values and
+   ! refer to each other through mesh element and connector ids instead of
+   ! pointers. Geometry is already given in cell coordinates.
+
+   ! One end of one conductor of a cable.
+   type, public :: conductor_end_input_t
+      type(termination_t) :: termination
+      ! Mesh coordinate id and relative position of the end point. Ends with
+      ! the same position belong to the same network, and ends with the same
+      ! coordinate id belong to the same connection.
+      integer(kind=4) :: coordinate_id = -1
+      real(kind=rkind), dimension(3) :: position = 0.0_rkind
+   end type
+
+   type, public :: cable_input_t
+      character(len=:), allocatable :: name
+      integer(kind=4) :: cable_type = CABLE_TYPE_UNDEFINED
+      ! Mesh element id of the polyline of each conductor.
+      integer(kind=4), dimension(:), allocatable :: element_ids
+      ! Path of the first conductor, one entry per cell edge.
+      type(direction_t), dimension(:), allocatable :: linels
+      integer(kind=4) :: contained_within_element_id = -1
+      integer(kind=4) :: initial_connector_id = -1
+      integer(kind=4) :: end_connector_id = -1
+      ! Per unit length matrices. For unshielded cables the inductance and
+      ! capacitance are the in-cell values.
+      real(kind=rkind), dimension(:,:), allocatable :: inductance_per_meter
+      real(kind=rkind), dimension(:,:), allocatable :: capacitance_per_meter
+      real(kind=rkind), dimension(:,:), allocatable :: resistance_per_meter
+      real(kind=rkind), dimension(:,:), allocatable :: conductance_per_meter
+      ! Allocated only when the association overrides the resistance per
+      ! meter with a total resistance for each conductor.
+      real(kind=rkind), dimension(:), allocatable :: total_resistance
+      type(transfer_impedance_per_meter_t) :: transfer_impedance
+      real(kind=rkind) :: radius = 0.0_rkind
+      type(multipolar_expansion_t), dimension(:), allocatable :: multipolar_expansion
+      ! One entry per conductor.
+      type(conductor_end_input_t), dimension(:), allocatable :: initial_ends, final_ends
+   end type
+
+   type, public :: wire_probe_input_t
+      character(len=:), allocatable :: name
+      integer(kind=4) :: probe_type = PROBE_TYPE_UNDEFINED
+      real(kind=rkind), dimension(3) :: position = 0.0_rkind
+      ! Polyline of the probed cable and index of the probed segment on it.
+      integer(kind=4) :: element_id = -1
+      integer(kind=4) :: segment_index = -1
+   end type
+
+   type, public :: wire_generator_input_t
+      character(len=256) :: path_to_excitation = ""
+      integer(kind=4) :: generator_type = SOURCE_TYPE_UNDEFINED
+      real(kind=rkind) :: resistance = 0.0
+      ! Polyline of the conductor which holds the generator, position of that
+      ! conductor in its cable and index of the segment on the polyline.
+      integer(kind=4) :: element_id = -1
+      integer(kind=4) :: conductor = -1
+      integer(kind=4) :: segment_index = -1
+   end type
+
+   type, public :: mtln_input_t
+      ! Cables in input order.
+      type(cable_input_t), dimension(:), allocatable :: cables
+      type(connector_t), dimension(:), allocatable :: connectors
+      type(wire_probe_input_t), dimension(:), allocatable :: probes
+      type(wire_generator_input_t), dimension(:), allocatable :: generators
+      real(kind=RKIND_TIME) :: time_step = 0.0
+      integer(kind=4) :: number_of_steps = 0
    end type
 
 
