@@ -183,6 +183,52 @@ def test_frequency_slice_is_published_canonically_with_mpi(tmp_path):
         )
 
 
+def _map_cells(vtk_map_filename):
+    vtk_map = pv.read(vtk_map_filename)
+    media = np.round(np.asarray(vtk_map.cell_data["mediatype"]), 3)
+    # Thin-slot faces are 400 + medium index. Each rank numbers its slot media
+    # in the order it meets them, so only the thin-slot class is compared.
+    is_slot_face = (vtk_map.celltypes == 9) & (media >= 400.0) & (media < 500.0)
+    media[is_slot_face] = 400.0
+    centers = np.round(np.asarray(vtk_map.cell_centers().points), 6)
+    return sorted(
+        zip(vtk_map.celltypes.tolist(), media.tolist(), map(tuple, centers.tolist()))
+    )
+
+
+@no_mpi_skip
+@pytest.mark.mpi
+@pytest.mark.thinSlot
+@pytest.mark.vtk
+@pytest.mark.parametrize("ranks", [2, 3])
+def test_x_normal_thin_slot_rectangle_map_matches_serial_with_mpi(tmp_path, ranks):
+    """The Y and Z linels of the slot cross the z slabs of the ranks: each rank
+    must complete only the slot topology it holds, and the map must match the
+    serial one (issue #559)."""
+    fn = CASES_FOLDER + "thin_slot_rectangle_x_normal/thin_slot_rectangle_x_normal.fdtd.json"
+
+    def solve(folder, mpi_command=None):
+        folder.mkdir()
+        solver = FDTD(
+            fn,
+            path_to_exe=SEMBA_EXE,
+            run_in_folder=folder,
+            flags=["-dmma", "-mapvtk"],
+            mpi_command=mpi_command,
+        )
+        solver.run()
+        return _map_cells(solver.getVTKMap())
+
+    serial_cells = solve(tmp_path / "serial")
+    mpi_cells = solve(tmp_path / "mpi", mpi_command=f"mpirun -np {ranks}")
+
+    slot_lines = [cell for cell in serial_cells if cell[0] == 3 and cell[1] == 4.5]
+    slot_faces = [cell for cell in serial_cells if cell[0] == 9 and cell[1] == 400.0]
+    assert len(slot_lines) == 48
+    assert len(slot_faces) == 48
+    assert mpi_cells == serial_cells
+
+
 @no_mpi_skip
 @pytest.mark.mpi
 @pytest.mark.wires
