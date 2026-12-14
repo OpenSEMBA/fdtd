@@ -130,7 +130,7 @@ contains
                                 conformal_fields%sgbcs)
 
         call addAdditionalConformalFeatures(conformal_maps, &
-                                            conformal_fields%edges)
+                                            conformal_fields%edges, ownership)
 
 
         call initConformalSGBCStates(conformal_fields%sgbcs, conformal_maps%edge_map, conformal_maps%sgbc_map, sgg%ConformalSGBCProfiles, sgg%dt, control, idx, idy, idz, &
