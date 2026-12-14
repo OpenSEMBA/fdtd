@@ -65,6 +65,7 @@ module smbjson_m
       procedure, private :: readBlockProbes
       procedure, private :: readVolumicProbes
       procedure, private :: readThinWires
+      procedure, private :: validateWireFlavour
       procedure, private :: readThinSlots
       procedure, private :: readConformalRegions
       !
@@ -171,6 +172,7 @@ contains
 
       ! Basics
       res%general = this%readGeneral()
+      call this%validateWireFlavour(res%general)
       res%matriz = this%readMediaMatrix()
       res%despl = this%readGrid()
       res%front = this%readBoundary()
@@ -2445,6 +2447,75 @@ contains
          res%tag = cs%tag
       end function
    end function
+
+   ! Checks that the input fits the chosen wire flavour, before any wire is read.
+   ! An unknown flavour stops the run. With Holland, each feature that only MTLN
+   ! can model is reported as an error naming its material, so one run lists them all.
+   subroutine validateWireFlavour(this, general)
+      class(parser_t) :: this
+      type(NFDEGeneral_t), intent(in) :: general
+      type(json_value), pointer :: materials, material, terminations, termination
+      character(len=:), allocatable :: materialType, terminationType
+      integer :: i, j, id
+      logical :: found
+
+      select case (trim(general%wireFlavour))
+       case (J_GEN_WIRE_FLAVOUR_MTLN)
+         return
+       case (J_GEN_WIRE_FLAVOUR_HOLLAND)
+         continue
+       case default
+         call log_msg(LOG_FATAL, 'SMBJSON', 'Unknown '//J_GEN_WIRE_FLAVOUR//' "'//trim(general%wireFlavour)// &
+            '". Use "'//J_GEN_WIRE_FLAVOUR_MTLN//'" or "'//J_GEN_WIRE_FLAVOUR_HOLLAND//'".')
+      end select
+
+      if (general%mtlnProblem) then
+         call log_msg(LOG_ERROR, 'SMBJSON', J_GEN_MTLN_PROBLEM//' needs '//J_GEN_WIRE_FLAVOUR//' "'//J_GEN_WIRE_FLAVOUR_MTLN//'"')
+      end if
+
+      call this%core%get(this%root, J_MATERIALS, materials, found)
+      if (.not. found) return
+
+      do i = 1, this%core%count(materials)
+         call this%core%get_child(materials, i, material)
+         materialType = this%getStrAt(material, J_TYPE, found)
+         if (.not. found) cycle
+         id = this%getIntAt(material, J_ID, found)
+
+         select case (materialType)
+          case (J_MAT_TYPE_SHIELDED_MULTIWIRE, J_MAT_TYPE_UNSHIELDED_MULTIWIRE)
+            call reportNeedsMtln(materialType//' material')
+          case (J_MAT_TYPE_CONNECTOR)
+            if (this%existsAt(material, J_MAT_CONN_TRANSFER_IMPEDANCES)) then
+               call reportNeedsMtln(J_MAT_CONN_TRANSFER_IMPEDANCES)
+            end if
+          case (J_MAT_TYPE_TERMINAL)
+            call this%core%get(material, J_MAT_TERM_TERMINATIONS, terminations, found)
+            if (.not. found) cycle
+            do j = 1, this%core%count(terminations)
+               call this%core%get_child(terminations, j, termination)
+               terminationType = this%getStrAt(termination, J_TYPE, found)
+               if (.not. found) cycle
+               if (terminationType == J_MAT_TERM_TYPE_CIRCUIT .or. terminationType == J_MAT_TERM_TYPE_NETWORK) then
+                  call reportNeedsMtln(terminationType//' termination')
+               end if
+            end do
+          case default
+            if (this%existsAt(material, J_MAT_MULTIWIRE_TRANSFER_IMPEDANCE)) then
+               call reportNeedsMtln(J_MAT_MULTIWIRE_TRANSFER_IMPEDANCE)
+            end if
+         end select
+      end do
+
+   contains
+      subroutine reportNeedsMtln(feature)
+         character(len=*), intent(in) :: feature
+         character(len=BUFSIZE) :: message
+         write(message, '(A,I0,A)') 'Material ', id, ': '//feature//' needs '//J_GEN_WIRE_FLAVOUR// &
+            ' "'//J_GEN_WIRE_FLAVOUR_MTLN//'"'
+         call log_msg(LOG_ERROR, 'SMBJSON', trim(message))
+      end subroutine
+   end subroutine
 
    subroutine readThinWires(this, res, sonda)
       class(parser_t) :: this
