@@ -11,7 +11,7 @@ Line numbers are those of commit `ef2043b3`. They shift as the code changes.
 
 The ON build (`SEMBA_FDTD_ENABLE_MTLN=ON`, the default) always ran MTLN wires.
 Holland wires needed an OFF build. After #552, one ON binary runs either model,
-chosen by `general.wireFlavour` in the input (`mtln` by default, or
+chosen by `general.wireFlavor` in the input (`mtln` by default, or
 `holland`). OFF builds are unsupported: the option stays, always ON, until the
 macro is removed.
 
@@ -20,7 +20,7 @@ Each fork gets one of these actions:
 | Action | Meaning |
 | --- | --- |
 | Done (step N) | Already changed in #552 step N |
-| Step 3: change | The solver must choose by flavour at run time |
+| Step 3: change | The solver must choose by flavor at run time |
 | Step 3: safe | Works unchanged with `holland`, because the MTLN data is empty |
 | Keep | Only declares MTLN types or modules; removed with the macro |
 | Step 4 / Step 5 | Changed by the test or CI step of #552 |
@@ -35,14 +35,14 @@ solver's `bundles` are never allocated.
 | --- | --- | --- |
 | `src_json_parser/smbjson.F90:5` | `use mtln_types_m` | Keep |
 | `src_json_parser/smbjson.F90:45` | Declares `readMTLN` | Keep |
-| `src_json_parser/smbjson.F90:203` | Reads MTLN data when the flavour is `mtln`; an OFF build stops with "binary compiled without MTLN" | Done (step 1) |
+| `src_json_parser/smbjson.F90:203` | Reads MTLN data when the flavor is `mtln`; an OFF build stops with "binary compiled without MTLN" | Done (step 1) |
 | `src_json_parser/smbjson.F90:3407` | `readMTLN` and its helpers | Keep |
 | `src_json_parser/nfdetypes_extension.F90:156` | Allocates empty MTLN lists in a new problem | Keep |
 | `src_json_parser/parser_tools.F90:9`, `:23` | MTLN terminal node type | Keep |
 
 Before #552, the parser also had a fork that read either MTLN or Holland wires,
 and two forks that hid the Holland wire-probe reader in ON builds. Step 1
-removed them. Step 2 added `validateWireFlavour`, which has no fork.
+removed them. Step 2 added `validateWireFlavor`, which has no fork.
 
 ## Types
 
@@ -60,24 +60,24 @@ removed them. Step 2 added `validateWireFlavour`, which has no fork.
 | `:109` | `mtlnObservationInitialized` flag | Keep |
 | `:123` | `mtln_parsed` field of the solver | Keep |
 | `:162`, `:316` | `launch_mtln_simulation` (MTLN-only problem) | Keep |
-| `:638` | Initialises MTLN observation if there are MTLN bundles | Step 3: safe (no bundles with `holland`) |
-| `:1219` | Wire initialisation: `InitWires_mtln` when ON, else Holland, Berenger or slanted | Step 3: change |
+| `:638` | Initializes MTLN observation if there are MTLN bundles | Step 3: safe (no bundles with `holland`) |
+| `:1219` | Wire initialization: `InitWires_mtln` when ON, else Holland, Berenger or slanted | Step 3: change |
 | `:1332` | Text of the unstable-dt message | Step 3: change |
-| `:2104` | Updates MTLN observation if it was initialised | Step 3: safe |
+| `:2104` | Updates MTLN observation if it was initialized | Step 3: safe |
 | `:3006` | `solver_advanceWiresE`: `AdvanceWiresE_mtln` when ON, else Holland, Berenger or slanted | Step 3: change |
-| `:3151` | Closes MTLN observation if it was initialised | Step 3: safe |
+| `:3151` | Closes MTLN observation if it was initialized | Step 3: safe |
 
 These Holland paths have no fork: they already test `wiresflavor` at run time.
 They need no change in step 3.
 
 - `solver_advanceWiresH` (`:3033`)
-- MPI Holland wire initialisation (`:1649`)
+- MPI Holland wire initialization (`:1649`)
 - `ReportWireJunctions` (`:1675`)
 - MPI wire flushes (`:1704`, `:2160`)
 
 Berenger and slanted wires sit behind `CompileWithBerengerWires` and
 `CompileWithSlantedWires`. No CMake file defines them, so only the `holland`
-and `transition` flavours are ever compiled.
+and `transition` flavors are ever compiled.
 
 ## Main program: `src_main_pub/semba_fdtd.F90`
 
@@ -92,7 +92,7 @@ and `transition` flavours are ever compiled.
 | `:863` | Rejects `.nfde` input when ON (MPI builds) | Step 3: change (reject only for `mtln`) |
 | `:1119` | Copies `mtln_parsed` into the solver | Step 3: safe |
 
-Step 3 also adds code with no fork: after `data_loader`, the JSON flavour is
+Step 3 also adds code with no fork: after `data_loader`, the JSON flavor is
 copied into `this%l%wiresflavor`, so that the `-wiresflavor` switch read by
 `interpreta` can override it. How the switch and the JSON combine is still open
 (see the #552 plan, step 3).
@@ -132,7 +132,7 @@ copied into `this%l%wiresflavor`, so that the `-wiresflavor` switch read by
 | Location | What the fork does | Action |
 | --- | --- | --- |
 | `test/fdtd_tests.cpp:7` | Includes the MTLN test suite | Keep |
-| `test/smbjson/smbjson_tests.h:106` | MTLN parser tests when ON; `read_holland1981` only when OFF | Step 4 (run `read_holland1981` on ON with `wireFlavour = "holland"`) |
+| `test/smbjson/smbjson_tests.h:106` | MTLN parser tests when ON; `read_holland1981` only when OFF | Step 4 (run `read_holland1981` on ON with `wireFlavor = "holland"`) |
 | `test/smbjson/smbjson_testingTools.F90:3`, `:66`, `:85` | Compares MTLN data and builds MTLN test cables | Keep |
 | `test/smbjson/test_read_nodal_source_resistance.F90:26`, `:72` | Checks the parsed MTLN cable | Keep |
 | `test/smbjson/test_read_wire_probe_defaults.F90:18` | Checks wire probes in MTLN when ON, in Holland when OFF | Step 4 (check both on ON) |
@@ -158,7 +158,7 @@ through `test/utils/build_resolver.py`.
 
 | Marker | Meaning | Uses | Action |
 | --- | --- | --- | --- |
-| `mtln_skip` | Skip when MTLN is ON (Holland-only tests) | 17: `test_integration.py` 12, `test_full_system.py` 4, `test_wire_probe_e2e.py` 1 | Step 4 (run on ON with `wireFlavour = "holland"`) |
+| `mtln_skip` | Skip when MTLN is ON (Holland-only tests) | 17: `test_integration.py` 12, `test_full_system.py` 4, `test_wire_probe_e2e.py` 1 | Step 4 (run on ON with `wireFlavor = "holland"`) |
 | `no_mtln_skip` | Skip when MTLN is OFF (MTLN-only tests) | 34 in 7 files | Keep (never skips on an ON build) |
 
 `test/e2e/input/test_empty_excitation_files_e2e.py:20` defines its own

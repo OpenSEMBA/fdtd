@@ -167,10 +167,10 @@ module smbjson_labels_m
    character(len=*), parameter :: J_GEN_MTLN_PROBLEM = "mtlnProblem"
    character(len=*), parameter :: J_GEN_ADDITIONAL_ARGUMENTS = "additionalArguments"
    character(len=*), parameter :: J_GEN_RESTART_FLUSH_MINUTES = "restartFlushMinutes"
-   character(len=*), parameter :: J_GEN_WIRE_FLAVOUR = "wireFlavour"
-   character(len=*), parameter :: J_GEN_WIRE_FLAVOUR_MTLN = "mtln"
-   character(len=*), parameter :: J_GEN_WIRE_FLAVOUR_HOLLAND = "holland"
-   character(len=*), parameter :: J_GEN_WIRE_FLAVOUR_DEFAULT = J_GEN_WIRE_FLAVOUR_MTLN
+   character(len=*), parameter :: J_GEN_WIRE_FLAVOR = "wireFlavor"
+   character(len=*), parameter :: J_GEN_WIRE_FLAVOR_MTLN = "mtln"
+   character(len=*), parameter :: J_GEN_WIRE_FLAVOR_HOLLAND = "holland"
+   character(len=*), parameter :: J_GEN_WIRE_FLAVOR_DEFAULT = J_GEN_WIRE_FLAVOR_MTLN
 
    ! background
    character(len=*), parameter :: J_BACKGROUND = "background"

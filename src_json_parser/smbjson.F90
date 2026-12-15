@@ -65,7 +65,7 @@ module smbjson_m
       procedure, private :: readBlockProbes
       procedure, private :: readVolumicProbes
       procedure, private :: readThinWires
-      procedure, private :: validateWireFlavour
+      procedure, private :: validateWireFlavor
       procedure, private :: readThinSlots
       procedure, private :: readConformalRegions
       !
@@ -172,7 +172,7 @@ contains
 
       ! Basics
       res%general = this%readGeneral()
-      call this%validateWireFlavour(res%general)
+      call this%validateWireFlavor(res%general)
       res%matriz = this%readMediaMatrix()
       res%despl = this%readGrid()
       res%front = this%readBoundary()
@@ -198,12 +198,12 @@ contains
       ! Conformal elements
       res%conformalRegs = this%readConformalRegions()
 
-      ! Thin elements: the wire flavour chooses which wire model is read.
-      if (trim(res%general%wireFlavour) == J_GEN_WIRE_FLAVOUR_MTLN) then
+      ! Thin elements: the wire flavor chooses which wire model is read.
+      if (trim(res%general%wireFlavor) == J_GEN_WIRE_FLAVOR_MTLN) then
 #ifdef CompileWithMTLN
          res%mtln = this%readMTLN()
 #else
-         call log_msg(LOG_FATAL, 'SMBJSON', 'wireFlavour "mtln": binary compiled without MTLN')
+         call log_msg(LOG_FATAL, 'SMBJSON', 'wireFlavor "mtln": binary compiled without MTLN')
 #endif
       else
          call this%readThinWires(res%tWires, res%sonda)
@@ -624,7 +624,7 @@ contains
       res%mtlnProblem = this%getLogicalAt(this%root, J_GENERAL//'.'//J_GEN_MTLN_PROBLEM, default = .false.)
       res%restartFlushMinutes = this%getIntAt(this%root, J_GENERAL//'.'//J_GEN_RESTART_FLUSH_MINUTES, default = 0)
       if (res%restartFlushMinutes < 0) call log_msg(LOG_FATAL, 'SMBJSON', 'restartFlushMinutes cannot be negative')
-      res%wireFlavour = this%getStrAt(this%root, J_GENERAL//'.'//J_GEN_WIRE_FLAVOUR, default = J_GEN_WIRE_FLAVOUR_DEFAULT)
+      res%wireFlavor = this%getStrAt(this%root, J_GENERAL//'.'//J_GEN_WIRE_FLAVOR, default = J_GEN_WIRE_FLAVOR_DEFAULT)
    end function
 
    function readMediaMatrix(this) result(res)
@@ -2448,10 +2448,10 @@ contains
       end function
    end function
 
-   ! Checks that the input fits the chosen wire flavour, before any wire is read.
-   ! An unknown flavour stops the run. With Holland, each feature that only MTLN
+   ! Checks that the input fits the chosen wire flavor, before any wire is read.
+   ! An unknown flavor stops the run. With Holland, each feature that only MTLN
    ! can model is reported as an error naming its material, so one run lists them all.
-   subroutine validateWireFlavour(this, general)
+   subroutine validateWireFlavor(this, general)
       class(parser_t) :: this
       type(NFDEGeneral_t), intent(in) :: general
       type(json_value), pointer :: materials, material, terminations, termination
@@ -2459,18 +2459,18 @@ contains
       integer :: i, j, id
       logical :: found
 
-      select case (trim(general%wireFlavour))
-       case (J_GEN_WIRE_FLAVOUR_MTLN)
+      select case (trim(general%wireFlavor))
+       case (J_GEN_WIRE_FLAVOR_MTLN)
          return
-       case (J_GEN_WIRE_FLAVOUR_HOLLAND)
+       case (J_GEN_WIRE_FLAVOR_HOLLAND)
          continue
        case default
-         call log_msg(LOG_FATAL, 'SMBJSON', 'Unknown '//J_GEN_WIRE_FLAVOUR//' "'//trim(general%wireFlavour)// &
-            '". Use "'//J_GEN_WIRE_FLAVOUR_MTLN//'" or "'//J_GEN_WIRE_FLAVOUR_HOLLAND//'".')
+         call log_msg(LOG_FATAL, 'SMBJSON', 'Unknown '//J_GEN_WIRE_FLAVOR//' "'//trim(general%wireFlavor)// &
+            '". Use "'//J_GEN_WIRE_FLAVOR_MTLN//'" or "'//J_GEN_WIRE_FLAVOR_HOLLAND//'".')
       end select
 
       if (general%mtlnProblem) then
-         call log_msg(LOG_ERROR, 'SMBJSON', J_GEN_MTLN_PROBLEM//' needs '//J_GEN_WIRE_FLAVOUR//' "'//J_GEN_WIRE_FLAVOUR_MTLN//'"')
+         call log_msg(LOG_ERROR, 'SMBJSON', J_GEN_MTLN_PROBLEM//' needs '//J_GEN_WIRE_FLAVOR//' "'//J_GEN_WIRE_FLAVOR_MTLN//'"')
       end if
 
       call this%core%get(this%root, J_MATERIALS, materials, found)
@@ -2511,8 +2511,8 @@ contains
       subroutine reportNeedsMtln(feature)
          character(len=*), intent(in) :: feature
          character(len=BUFSIZE) :: message
-         write(message, '(A,I0,A)') 'Material ', id, ': '//feature//' needs '//J_GEN_WIRE_FLAVOUR// &
-            ' "'//J_GEN_WIRE_FLAVOUR_MTLN//'"'
+         write(message, '(A,I0,A)') 'Material ', id, ': '//feature//' needs '//J_GEN_WIRE_FLAVOR// &
+            ' "'//J_GEN_WIRE_FLAVOR_MTLN//'"'
          call log_msg(LOG_ERROR, 'SMBJSON', trim(message))
       end subroutine
    end subroutine

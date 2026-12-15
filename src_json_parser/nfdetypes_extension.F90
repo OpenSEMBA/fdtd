@@ -1,7 +1,7 @@
 module NFDETypes_extension_m      
 #ifdef CompileWithSMBJSON
    use NFDETypes_m
-   use smbjson_labels_m, only: J_GEN_WIRE_FLAVOUR_DEFAULT
+   use smbjson_labels_m, only: J_GEN_WIRE_FLAVOR_DEFAULT
 
    implicit none
 
@@ -72,7 +72,7 @@ contains
 
       allocate(pD%general)
       pD%general%restartFlushMinutes = 0
-      pD%general%wireFlavour = J_GEN_WIRE_FLAVOUR_DEFAULT
+      pD%general%wireFlavor = J_GEN_WIRE_FLAVOR_DEFAULT
       allocate(pD%matriz)
       allocate(pD%despl)
       allocate(pD%front)
@@ -672,7 +672,7 @@ contains
       res = .false.
       if (a%dt /= b%dt) return
       if (a%nmax /= b%nmax) return
-      if (a%wireFlavour /= b%wireFlavour) return
+      if (a%wireFlavor /= b%wireFlavor) return
       res = .true.
    end function
 
