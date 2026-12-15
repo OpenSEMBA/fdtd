@@ -33,6 +33,7 @@ if(SEMBA_FDTD_ENABLE_MPI)
     add_subdirectory(mpi/output)
     add_subdirectory(mpi/sync)
     add_subdirectory(mpi/memory)
+    add_subdirectory(mpi/conformal)
 endif()
 
 add_subdirectory(conformal)

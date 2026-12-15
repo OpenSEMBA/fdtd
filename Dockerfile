@@ -12,12 +12,13 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     apt-get update && apt-get install -y \
     locales \
+    ca-certificates \
+    curl \
     gfortran \
     g++ \
     cmake \
     make \
     ninja-build \
-    libhdf5-dev \
     libopenmpi-dev \
     python3 \
     python3-pip \
@@ -25,6 +26,12 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     paraview \
     && locale-gen en_US.UTF-8 \
     && rm -rf /var/lib/apt/lists/*
+
+# Ubuntu does not package HDF5 2.x, so build it with this image's compilers.
+# One parallel build serves solver builds with and without MPI.
+COPY scripts/build-hdf5.sh /usr/local/bin/build-hdf5.sh
+RUN build-hdf5.sh parallel /opt/hdf5
+ENV HDF5_ROOT=/opt/hdf5
 
 # Use a UTF-8 locale consistently for compiler, test, and terminal output.
 ENV LANG=en_US.UTF-8 \

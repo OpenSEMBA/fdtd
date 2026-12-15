@@ -1,16 +1,16 @@
-prefix=/home/runner/work/hdf5/hdf5/install114/ci-StdShar-Intel
+prefix=/home/runner/work/hdf5/hdf5/install/ci-StdShar-Intel
 exec_prefix=${prefix}
 libdir=${exec_prefix}/lib
 includedir=${prefix}/include
-moddir=${prefix}/mod
+moddir=${prefix}/include/mod/shared
 
 Name: hdf5_fortran
 Description: HDF5 (Hierarchical Data Format 5) Software Library
-Version: 1.14.4
+Version: 2.3.0
 
-Cflags: -I${includedir}
+Cflags: -I${includedir} -I${moddir}
 Fflags: -I${moddir}
-Libs: -L${libdir}  -lhdf5_fortran
-Requires: hdf5 = 1.14.4
-Libs.private:  -lhdf5_fortran 
-Requires.private: hdf5 = 1.14.4
+Libs: -L${libdir} -lhdf5_fortran
+Requires: hdf5 = 2.3.0
+Libs.private: -lhdf5_f90cstub
+Requires.private: hdf5 = 2.3.0

@@ -16,6 +16,7 @@ integer function test_read_wire_probe_defaults() bind (C) result(err)
 
    ! A wire probe which does not specify a "field" entry must default to current.
 #ifdef CompileWithMTLN
+   call buildParsedMTLN(problem)
    do i = 1, size(problem%mtln%probes)
       if (problem%mtln%probes(i)%probe_name == "no_field_probe") then
          found = found + 1

@@ -10,6 +10,8 @@ extern "C" {
     int test_readjust_grow();
     int test_readjust_shrink();
     int test_readjust_same_size();
+    int test_conformal_volume_span();
+    int test_conformal_volume_span_empty();
 }
 
 TEST(healer, sort_all_swapped) {
@@ -34,6 +36,14 @@ TEST(healer, readjust_shrink) {
 
 TEST(healer, readjust_same_size) {
     EXPECT_EQ(0, test_readjust_same_size());
+}
+
+TEST(healer, conformal_volume_span) {
+    EXPECT_EQ(0, test_conformal_volume_span());
+}
+
+TEST(healer, conformal_volume_span_empty) {
+    EXPECT_EQ(0, test_conformal_volume_span_empty());
 }
 
 #endif // HEALER_TESTS_H

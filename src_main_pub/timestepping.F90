@@ -1447,6 +1447,9 @@ contains
          call estimate_conformal_memory(this%sgg, conformalBytes)
          call check_memory_budget(conformalBytes, 'before conformal initialization')
          call initializeConformalFields(this)
+#ifdef CompileWithMPI
+         if (this%control%num_procs > 1) call initConformalHalo(this)
+#endif
          ! call initializeConformalSurfaceStates(this)
       end subroutine initializeConformal
 
@@ -2152,6 +2155,7 @@ contains
       ! No global barrier: the halo exchange only involves neighbours and waits on its own requests.
       if (this%control%num_procs>1) then
          call FlushMPI_H_Cray
+         call flushConformalHalo(this)
       end if
       if ((trim(adjustl(this%control%wiresflavor))=='holland') .or. &
             (trim(adjustl(this%control%wiresflavor))=='transition')) then
@@ -2541,6 +2545,8 @@ contains
       integer :: i, j, k, n
 
       do n = 1, size(this%conformal_fields%faces)
+         ! Faces on an MPI halo plane are advanced by the neighbour and received after the H flush.
+         if (.not. this%conformal_fields%face_owned(n)) cycle
          corr = 0.0
          c = this%conformal_fields%faces(n)%cell
          i = c(1); j = c(2); k = c(3)
@@ -2653,7 +2659,9 @@ contains
       type(edge_t), dimension(:), allocatable :: aux_edges
       type(conformal_maps_t) :: conformal_maps
       type(map_key_t), dimension(4) :: edges_on_face, faces_on_edge
+      type(conformal_ownership_t) :: ownership
       integer(kind=4), dimension(3) :: cell
+      logical :: face_is_owned
       integer :: i,j,k,n
 
       n = 0
@@ -2663,6 +2671,7 @@ contains
       if (n == 0) then 
          allocate(this%conformal_fields%faces(0))
          allocate(this%conformal_fields%edges(0))
+         allocate(this%conformal_fields%face_owned(0))
          return 
       end if
 
@@ -2672,13 +2681,16 @@ contains
          call addConformalEdges(this%conformal_fields%edges, this%sgg%Med(i)%ConformalEdge)
       end do
 
+      ownership = buildConformalOwnership(this)
+      call filterConformalFeatures(this%conformal_fields, ownership)
+
       call buildConformalMaps(conformal_maps%face_map, & 
                               conformal_maps%edge_map, & 
                               this%conformal_fields%faces, &
                               this%conformal_fields%edges)
 
       call addAdditionalConformalFeatures(conformal_maps, &
-                                          this%conformal_fields%edges)
+                                          this%conformal_fields%edges, ownership)
 
       do i = 1, size(conformal_maps%face_map%keys)
          face => conformal_maps%face_map%getFace(conformal_maps%face_map%keys(i)%key)
@@ -2687,14 +2699,18 @@ contains
          allocate(face%region_II_fields%H)
          face%region_II_fields%H = 0.0
          if (.not. face%is_two_sided) cycle
+         face_is_owned = classifyConformalFace(face%cell, face%direction, ownership) == CONFORMAL_FACE_OWNED
          edges_on_face = buildEdgesOnFace(face%cell, face%direction)
          do j = 1, size(edges_on_face)
-
+            ! Ghost faces also touch edges owned by the neighbour, which are not stored here.
+            if (.not. conformal_maps%edge_map%hasKey(edges_on_face(j)%key)) cycle
             edge => conformal_maps%edge_map%getEdge(edges_on_face(j)%key)
-            if (.not. edge%is_two_sided) then 
-               call assignEdgeFieldsOnFace(this%Ex, this%Ey, this%Ez, face, edges_on_face(j), j)
-            else
-               call assignSplitEdgeFieldsOnFace(face, edge, j)
+            if (face_is_owned) then
+               if (.not. edge%is_two_sided) then 
+                  call assignEdgeFieldsOnFace(this%Ex, this%Ey, this%Ez, face, edges_on_face(j), j)
+               else
+                  call assignSplitEdgeFieldsOnFace(face, edge, j)
+               end if
             end if
 
             faces_on_edge = buildFacesOnEdge(edge%cell, edge%direction)
@@ -2712,6 +2728,145 @@ contains
       end do
    
    end subroutine
+
+   function buildConformalOwnership(this) result(ownership)
+      ! z planes of the conformal features advanced by this rank. Interior MPI cuts follow the
+      ! sweep of each field component; the outer ends of the domain keep the serial behaviour.
+      class(solver_t), intent(in) :: this
+      type(conformal_ownership_t) :: ownership
+      integer(kind=4), dimension(3), parameter :: edge_fields = [IEX, IEY, IEZ], face_fields = [IHX, IHY, IHZ]
+      integer :: d
+      if (this%control%num_procs <= 1) return
+      do d = 1, 3
+         if (this%control%layoutnumber > 0) then
+            ownership%edge_z(1, d) = this%sgg%Sweep(edge_fields(d))%ZI
+            ownership%face_z(1, d) = this%sgg%Sweep(face_fields(d))%ZI
+         end if
+         if (this%control%layoutnumber < this%control%num_procs - 1) then
+            ownership%edge_z(2, d) = this%sgg%Sweep(edge_fields(d))%ZE
+            ownership%face_z(2, d) = this%sgg%Sweep(face_fields(d))%ZE
+         end if
+      end do
+      if (this%control%layoutnumber > 0) ownership%ghost_below = this%sgg%Sweep(IHX)%ZI - 1
+      if (this%control%layoutnumber < this%control%num_procs - 1) ownership%ghost_above = this%sgg%Sweep(IHX)%ZE + 1
+   end function buildConformalOwnership
+
+#ifdef CompileWithMPI
+   subroutine initConformalHalo(this)
+      ! Lists the split x/y faces shared with each MPI neighbour: the faces this rank advances on
+      ! its first and last H planes are sent, the ghost copies on its halo planes are received.
+      ! Both sides must list the same faces in the same order, which is checked once here.
+      class(solver_t), intent(inout) :: this
+      type(conformal_ownership_t) :: ownership
+      integer(kind=4) :: first_plane, last_plane
+      integer(kind=4), dimension(4) :: counts_up_out, counts_up_in, counts_down_out, counts_down_in
+      integer(kind=4), dimension(:), allocatable :: keys_up_out, keys_up_in, keys_down_out, keys_down_in
+      logical :: consistent, all_consistent
+      integer(kind=4) :: layout, nprocs, ierr
+
+      layout = this%control%layoutnumber
+      nprocs = this%control%num_procs
+      ownership = buildConformalOwnership(this)
+      first_plane = this%sgg%Sweep(IHX)%ZI
+      last_plane = this%sgg%Sweep(IHX)%ZE
+      associate (fields => this%conformal_fields)
+         fields%send_up = selectHaloFaces(.true., last_plane, layout < nprocs - 1)
+         fields%recv_up = selectHaloFaces(.false., ownership%ghost_above, layout < nprocs - 1)
+         fields%send_down = selectHaloFaces(.true., first_plane, layout > 0)
+         fields%recv_down = selectHaloFaces(.false., ownership%ghost_below, layout > 0)
+
+         ! A face sent up is received as a ghost by the upper neighbour, and the other way round.
+         counts_up_out = [size(fields%send_up), size(fields%recv_up), 0, 0]
+         counts_down_out = [size(fields%send_down), size(fields%recv_down), 0, 0]
+         counts_up_in = [size(fields%recv_up), size(fields%send_up), 0, 0]
+         counts_down_in = [size(fields%recv_down), size(fields%send_down), 0, 0]
+         call exchange_z_neighbours(counts_up_out, counts_up_in, counts_down_out, counts_down_in, layout, nprocs, 31_4)
+         consistent = counts_up_in(1) == size(fields%recv_up) .and. counts_up_in(2) == size(fields%send_up) .and. &
+                      counts_down_in(1) == size(fields%recv_down) .and. counts_down_in(2) == size(fields%send_down)
+         call MPI_AllReduce(consistent, all_consistent, 1_4, MPI_LOGICAL, MPI_LAND, SUBCOMM_MPI, ierr)
+         if (.not. all_consistent) call log_msg(LOG_FATAL, 'MPI', &
+            'Conformal two-sided faces differ across an MPI cut: neighbouring ranks list different numbers of faces')
+
+         keys_up_out = faceKeys(fields%send_up)
+         keys_down_out = faceKeys(fields%send_down)
+         allocate(keys_up_in(4*size(fields%recv_up)), keys_down_in(4*size(fields%recv_down)))
+         call exchange_z_neighbours(keys_up_out, keys_up_in, keys_down_out, keys_down_in, layout, nprocs, 33_4)
+         consistent = all(keys_up_in == faceKeys(fields%recv_up)) .and. all(keys_down_in == faceKeys(fields%recv_down))
+         call MPI_AllReduce(consistent, all_consistent, 1_4, MPI_LOGICAL, MPI_LAND, SUBCOMM_MPI, ierr)
+         if (.not. all_consistent) call log_msg(LOG_FATAL, 'MPI', &
+            'Conformal two-sided faces differ across an MPI cut: neighbouring ranks list different faces')
+      end associate
+   contains
+      function selectHaloFaces(owned, plane, has_neighbour) result(indices)
+         logical, intent(in) :: owned, has_neighbour
+         integer(kind=4), intent(in) :: plane
+         integer(kind=4), dimension(:), allocatable :: indices
+         integer(kind=4) :: n
+         allocate(indices(0))
+         if (.not. has_neighbour) return
+         associate (faces => this%conformal_fields%faces, face_owned => this%conformal_fields%face_owned)
+            do n = 1, size(faces)
+               if (faces(n)%direction == FACE_Z) cycle
+               if (faces(n)%cell(3) /= plane) cycle
+               if (face_owned(n) .neqv. owned) cycle
+               indices = [indices, n]
+            end do
+            call sortFaceIndicesByKey(faces, indices)
+         end associate
+      end function
+
+      function faceKeys(indices) result(keys)
+         integer(kind=4), dimension(:), intent(in) :: indices
+         integer(kind=4), dimension(:), allocatable :: keys
+         integer :: m
+         allocate(keys(4*size(indices)))
+         do m = 1, size(indices)
+            keys(4*m-3:4*m-1) = this%conformal_fields%faces(indices(m))%cell
+            keys(4*m) = this%conformal_fields%faces(indices(m))%direction
+         end do
+      end function
+   end subroutine initConformalHalo
+
+   subroutine flushConformalHalo(this)
+      ! Copies the region I and II magnetic fields of the split faces advanced by each neighbour
+      ! into the local ghost faces. Called right after the H halo flush, so that the next E update
+      ! sees the same face fields as a serial run.
+      class(solver_t), intent(inout) :: this
+      real(kind=RKIND), dimension(:), allocatable :: send_up, recv_up, send_down, recv_down
+      if (.not. allocated(this%conformal_fields%send_up)) return
+      associate (fields => this%conformal_fields)
+         if (size(fields%send_up) + size(fields%recv_up) + size(fields%send_down) + size(fields%recv_down) == 0) return
+         send_up = packFaceFields(fields%send_up)
+         send_down = packFaceFields(fields%send_down)
+         allocate(recv_up(2*size(fields%recv_up)), recv_down(2*size(fields%recv_down)))
+         call exchange_z_neighbours(send_up, recv_up, send_down, recv_down, &
+                                    this%control%layoutnumber, this%control%num_procs, 35_4)
+         call unpackFaceFields(fields%recv_up, recv_up)
+         call unpackFaceFields(fields%recv_down, recv_down)
+      end associate
+   contains
+      function packFaceFields(indices) result(buffer)
+         integer(kind=4), dimension(:), intent(in) :: indices
+         real(kind=RKIND), dimension(:), allocatable :: buffer
+         integer :: m
+         allocate(buffer(2*size(indices)))
+         do m = 1, size(indices)
+            buffer(2*m-1) = this%conformal_fields%faces(indices(m))%region_I_fields%H
+            buffer(2*m) = this%conformal_fields%faces(indices(m))%region_II_fields%H
+         end do
+      end function
+
+      subroutine unpackFaceFields(indices, buffer)
+         integer(kind=4), dimension(:), intent(in) :: indices
+         real(kind=RKIND), dimension(:), intent(in) :: buffer
+         integer :: m
+         do m = 1, size(indices)
+            this%conformal_fields%faces(indices(m))%region_I_fields%H = buffer(2*m-1)
+            this%conformal_fields%faces(indices(m))%region_II_fields%H = buffer(2*m)
+         end do
+      end subroutine
+   end subroutine flushConformalHalo
+#endif
 
    logical function isConformalSurface(medium)
       type(MediaData_t), intent(in) :: medium

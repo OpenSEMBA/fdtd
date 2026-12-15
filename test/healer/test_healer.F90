@@ -197,3 +197,49 @@ integer function test_readjust_same_size() bind(C, name="test_readjust_same_size
 
     deallocate(med)
 end function test_readjust_same_size
+
+integer function test_conformal_volume_span() bind(C, name="test_conformal_volume_span") result(status)
+    ! The span covers the bounding box and every edge and face cell, one cell below and two above.
+    use CreateMatrices_m, only: conformalVolumeSpan
+    use FDETYPES_m, only: ConformalMedia_t, XYZlimit_t, EDGE_X, FACE_Z
+    implicit none
+    type(ConformalMedia_t) :: volume
+    type(XYZlimit_t) :: span
+
+    status = 0
+    volume%bbox = XYZlimit_t(3, 5, 3, 5, 3, 5)
+    allocate(volume%edge_media(1), volume%face_media(1))
+    allocate(volume%edge_media(1)%edges(1), volume%face_media(1)%faces(1))
+    volume%edge_media(1)%size = 1
+    volume%edge_media(1)%edges(1)%cell = [2, 4, 4]
+    volume%edge_media(1)%edges(1)%direction = EDGE_X
+    volume%face_media(1)%size = 1
+    volume%face_media(1)%faces(1)%cell = [4, 4, 7]
+    volume%face_media(1)%faces(1)%direction = FACE_Z
+    volume%n_edges_media = 1
+    volume%n_faces_media = 1
+
+    span = conformalVolumeSpan(volume)
+
+    if (span%XI /= 1 .or. span%XE /= 7) status = 1
+    if (span%YI /= 2 .or. span%YE /= 7) status = 1
+    if (span%ZI /= 2 .or. span%ZE /= 9) status = 1
+    if (status /= 0) print *, "test_conformal_volume_span FAILED: ", span
+end function test_conformal_volume_span
+
+integer function test_conformal_volume_span_empty() bind(C, name="test_conformal_volume_span_empty") result(status)
+    ! A volume without cells keeps an empty span, which callers skip.
+    use CreateMatrices_m, only: conformalVolumeSpan
+    use FDETYPES_m, only: ConformalMedia_t, XYZlimit_t
+    implicit none
+    type(ConformalMedia_t) :: volume
+    type(XYZlimit_t) :: span
+
+    status = 0
+    volume%bbox = XYZlimit_t(9, -9, 9, -9, 9, -9)
+    span = conformalVolumeSpan(volume)
+    if (.not. (span%XI > span%XE)) then
+        print *, "test_conformal_volume_span_empty FAILED: ", span
+        status = 1
+    end if
+end function test_conformal_volume_span_empty

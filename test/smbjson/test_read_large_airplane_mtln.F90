@@ -11,6 +11,7 @@ integer function test_read_large_airplane_mtln() bind (C) result(err)
    parser = parser_t(filename)
 
    pr = parser%readProblemDescription()
+   call buildParsedMTLN(pr)
    
 contains
    

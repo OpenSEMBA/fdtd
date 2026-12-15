@@ -4,7 +4,7 @@
  *                                                                           *
  * This file is part of HDF5.  The full HDF5 copyright notice, including     *
  * terms governing use, modification, and redistribution, is contained in    *
- * the COPYING file, which can be found at the root of the source code       *
+ * the LICENSE file, which can be found at the root of the source code       *
  * distribution tree, or in https://www.hdfgroup.org/licenses.               *
  * If you do not have access to either file, you may request a copy from     *
  * help@hdfgroup.org.                                                        *
@@ -26,7 +26,7 @@
  * Information struct for H5Aget_info() / H5Aget_info_by_idx()
  */
 typedef struct {
-    hbool_t           corder_valid; /**< Indicate if creation order is valid */
+    bool              corder_valid; /**< Indicate if creation order is valid */
     H5O_msg_crt_idx_t corder;       /**< Creation order                 */
     H5T_cset_t        cset;         /**< Character set of attribute name */
     hsize_t           data_size;    /**< Size of raw data		  */
@@ -42,7 +42,7 @@ typedef struct {
  * \param[in] ainfo The attribute's info struct
  * \param[in,out] op_data A pointer to the operator data passed into
  *                H5Aiterate2() or H5Aiterate_by_name()
- * \returns The return values from an operator are:
+ * \return The return values from an operator are:
  *          \li Zero causes the iterator to continue, returning zero when
  *              all attributes have been processed.
  *          \li Positive causes the iterator to immediately return that
@@ -51,6 +51,11 @@ typedef struct {
  *          \li Negative causes the iterator to immediately return that value,
  *              indicating failure. The iterator can be restarted at the next
  *              attribute.
+ *
+ * \callback_note
+ *
+ * \since 1.8.0
+ *
  */
 typedef herr_t (*H5A_operator2_t)(hid_t location_id /*in*/, const char *attr_name /*in*/,
                                   const H5A_info_t *ainfo /*in*/, void *op_data /*in,out*/);
@@ -112,7 +117,7 @@ H5_DLL herr_t H5Aclose_async(hid_t attr_id, hid_t es_id);
  * \acpl_id
  * \aapl_id
  *
- * \return \hid_tv{attribute}
+ * \return \hid_ti{attribute}
  *
  * \details H5Acreate2() creates an attribute, \p attr_name, which is attached
  *          to the object specified by the identifier \p loc_id.
@@ -150,8 +155,8 @@ H5_DLL hid_t H5Acreate_async(const char *app_file, const char *app_func, unsigne
                              const char *attr_name, hid_t type_id, hid_t space_id, hid_t acpl_id,
                              hid_t aapl_id, hid_t es_id);
 #else
-H5_DLL hid_t  H5Acreate_async(hid_t loc_id, const char *attr_name, hid_t type_id, hid_t space_id,
-                              hid_t acpl_id, hid_t aapl_id, hid_t es_id);
+H5_DLL hid_t H5Acreate_async(hid_t loc_id, const char *attr_name, hid_t type_id, hid_t space_id,
+                             hid_t acpl_id, hid_t aapl_id, hid_t es_id);
 #endif
 
 /*--------------------------------------------------------------------------*/
@@ -170,7 +175,7 @@ H5_DLL hid_t  H5Acreate_async(hid_t loc_id, const char *attr_name, hid_t type_id
  * \aapl_id
  * \lapl_id
  *
- * \return \hid_tv{attribute}
+ * \return \hid_ti{attribute}
  *
  * \details H5Acreate_by_name() creates an attribute, \p attr_name, which is
  *          attached to the object specified by \p loc_id and \p obj_name.
@@ -328,9 +333,9 @@ H5_DLL htri_t H5Aexists(hid_t obj_id, const char *attr_name);
  */
 #ifndef H5_DOXYGEN
 H5_DLL herr_t H5Aexists_async(const char *app_file, const char *app_func, unsigned app_line, hid_t obj_id,
-                              const char *attr_name, hbool_t *exists, hid_t es_id);
+                              const char *attr_name, bool *exists, hid_t es_id);
 #else
-H5_DLL herr_t H5Aexists_async(hid_t obj_id, const char *attr_name, hbool_t *exists, hid_t es_id);
+H5_DLL herr_t H5Aexists_async(hid_t obj_id, const char *attr_name, bool *exists, hid_t es_id);
 #endif
 
 /*-------------------------------------------------------------------------*/
@@ -371,11 +376,11 @@ H5_DLL htri_t H5Aexists_by_name(hid_t obj_id, const char *obj_name, const char *
  */
 #ifndef H5_DOXYGEN
 H5_DLL herr_t H5Aexists_by_name_async(const char *app_file, const char *app_func, unsigned app_line,
-                                      hid_t loc_id, const char *obj_name, const char *attr_name,
-                                      hbool_t *exists, hid_t lapl_id, hid_t es_id);
+                                      hid_t loc_id, const char *obj_name, const char *attr_name, bool *exists,
+                                      hid_t lapl_id, hid_t es_id);
 #else
-H5_DLL herr_t H5Aexists_by_name_async(hid_t loc_id, const char *obj_name, const char *attr_name,
-                                      hbool_t *exists, hid_t lapl_id, hid_t es_id);
+H5_DLL herr_t H5Aexists_by_name_async(hid_t loc_id, const char *obj_name, const char *attr_name, bool *exists,
+                                      hid_t lapl_id, hid_t es_id);
 #endif
 
 /*-------------------------------------------------------------------------*/
@@ -386,7 +391,7 @@ H5_DLL herr_t H5Aexists_by_name_async(hid_t loc_id, const char *obj_name, const 
  *
  * \attr_id
  *
- * \return \hid_tv{attribute's creation property list}
+ * \return \hid_ti{attribute's creation property list}
  *
  * \details H5Aget_create_plist() returns an identifier for the attribute
  *          creation property list associated with the attribute specified
@@ -498,15 +503,9 @@ H5_DLL herr_t H5Aget_info_by_name(hid_t loc_id, const char *obj_name, const char
  *          value.
  *
  * \details H5Aget_name() retrieves the name of an attribute specified by
- *          the identifier, \p attr_id. Up to \p buf_size characters are
- *          stored in \p buf followed by a \0 string terminator. If the
- *          name of the attribute is longer than (\p buf_size -1), the
- *          string terminator is stored in the last position of the buffer
- *          to properly terminate the string.
+ *          the identifier, \p attr_id.
  *
- *          If the user only wants to retrieve the name length, the
- *          values 0 and NULL should be passed for the parameters
- *          \p bufsize and \p buf.
+ *          \details_namelen{attribute,H5Aget_name}
  *
  * \since 1.0.0
  *
@@ -541,10 +540,7 @@ H5_DLL ssize_t H5Aget_name(hid_t attr_id, size_t buf_size, char *buf);
  *          traversal order, and a position in the index, \p idx_type,
  *          \p order and \p n, respectively.
  *
- *          If the attribute name's size is unknown, the values 0 and NULL
- *          can be passed in for the parameters \p size and \p name. The
- *          function's return value will provide the correct value for
- *          \p size.
+ *          \details_namelen{attribute,H5Aget_name_by_idx}
  *
  *          The link access property list, \p lapl_id, may provide
  *          information regarding the properties of links required to access
@@ -564,7 +560,7 @@ H5_DLL ssize_t H5Aget_name_by_idx(hid_t loc_id, const char *obj_name, H5_index_t
  *
  * \attr_id
  *
- * \return \hid_tv{attribute dataspace}
+ * \return \hid_ti{attribute dataspace}
  *
  * \details  H5Aget_space() retrieves a copy of the dataspace for an
  *           attribute. The dataspace identifier returned from this
@@ -667,6 +663,8 @@ H5_DLL hid_t H5Aget_type(hid_t attr_id);
  * \warning   Adding or removing attributes to the object during iteration
  *            will lead to undefined behavior.
  *
+ * \callback_note
+ *
  * \since 1.8.0
  *
  */
@@ -744,7 +742,7 @@ H5_DLL herr_t H5Aiterate_by_name(hid_t loc_id, const char *obj_name, H5_index_t 
  * \param[in]  attr_name    Name of attribute to open
  * \aapl_id
  *
- * \return \hid_tv{attribute}
+ * \return \hid_ti{attribute}
  *
  * \details H5Aopen() opens an existing attribute, \p attr_name, that is
  *          attached to the object specified by an object identifier, \p obj_id.
@@ -775,7 +773,7 @@ H5_DLL hid_t H5Aopen(hid_t obj_id, const char *attr_name, hid_t aapl_id);
 H5_DLL hid_t H5Aopen_async(const char *app_file, const char *app_func, unsigned app_line, hid_t obj_id,
                            const char *attr_name, hid_t aapl_id, hid_t es_id);
 #else
-H5_DLL hid_t  H5Aopen_async(hid_t obj_id, const char *attr_name, hid_t aapl_id, hid_t es_id);
+H5_DLL hid_t H5Aopen_async(hid_t obj_id, const char *attr_name, hid_t aapl_id, hid_t es_id);
 #endif
 /*--------------------------------------------------------------------------*/
 /**
@@ -792,7 +790,7 @@ H5_DLL hid_t  H5Aopen_async(hid_t obj_id, const char *attr_name, hid_t aapl_id, 
  * \aapl_id
  * \lapl_id
  *
- * \return \hid_tv{attribute}
+ * \return \hid_ti{attribute}
  *
  * \details H5Aopen_by_idx() opens an existing attribute that is attached
  *          to an object specified by location and name, \p loc_id and
@@ -830,9 +828,9 @@ H5_DLL hid_t H5Aopen_by_idx_async(const char *app_file, const char *app_func, un
                                   const char *obj_name, H5_index_t idx_type, H5_iter_order_t order, hsize_t n,
                                   hid_t aapl_id, hid_t lapl_id, hid_t es_id);
 #else
-H5_DLL hid_t  H5Aopen_by_idx_async(hid_t loc_id, const char *obj_name, H5_index_t idx_type,
-                                   H5_iter_order_t order, hsize_t n, hid_t aapl_id, hid_t lapl_id,
-                                   hid_t es_id);
+H5_DLL hid_t H5Aopen_by_idx_async(hid_t loc_id, const char *obj_name, H5_index_t idx_type,
+                                  H5_iter_order_t order, hsize_t n, hid_t aapl_id, hid_t lapl_id,
+                                  hid_t es_id);
 #endif
 /*--------------------------------------------------------------------------*/
 /**
@@ -847,7 +845,7 @@ H5_DLL hid_t  H5Aopen_by_idx_async(hid_t loc_id, const char *obj_name, H5_index_
  * \aapl_id
  * \lapl_id
  *
- * \return \hid_tv{attribute}
+ * \return \hid_ti{attribute}
  *
  * \details H5Aopen_by_name() opens an existing attribute, \p attr_name,
  *          that is attached to an object specified by location and name,
@@ -885,8 +883,8 @@ H5_DLL hid_t H5Aopen_by_name_async(const char *app_file, const char *app_func, u
                                    hid_t loc_id, const char *obj_name, const char *attr_name, hid_t aapl_id,
                                    hid_t lapl_id, hid_t es_id);
 #else
-H5_DLL hid_t  H5Aopen_by_name_async(hid_t loc_id, const char *obj_name, const char *attr_name, hid_t aapl_id,
-                                    hid_t lapl_id, hid_t es_id);
+H5_DLL hid_t H5Aopen_by_name_async(hid_t loc_id, const char *obj_name, const char *attr_name, hid_t aapl_id,
+                                   hid_t lapl_id, hid_t es_id);
 #endif
 
 /*-------------------------------------------------------------------------- */
@@ -985,7 +983,7 @@ H5_DLL herr_t H5Arename_by_name_async(hid_t loc_id, const char *obj_name, const 
  *
  * \attr_id
  * \mem_type_id{type_id}
- * \param[out]  buf       Data to be written
+ * \param[in]  buf       Data to be written
  *
  * \return \herr_t
  *
@@ -1098,7 +1096,7 @@ H5_DLL herr_t H5Arename_by_name(hid_t loc_id, const char *obj_name, const char *
  * \param[in] attr_name The name of the current object attribute
  * \param[in,out] operator_data A pointer to the operator data passed into
  *                H5Aiterate1()
- * \returns The return values from an operator are:
+ * \return The return values from an operator are:
  *          \li Zero causes the iterator to continue, returning zero when
  *              all attributes have been processed.
  *          \li Positive causes the iterator to immediately return that
@@ -1125,7 +1123,7 @@ typedef herr_t (*H5A_operator1_t)(hid_t location_id /*in*/, const char *attr_nam
  * \space_id
  * \acpl_id
  *
- * \return \hid_tv{attribute}
+ * \return \hid_ti{attribute}
  *
  * \deprecation_note{H5Acreate2()}
  *
@@ -1197,6 +1195,8 @@ H5_DLL int H5Aget_num_attrs(hid_t loc_id);
  * \warning   Adding or removing attributes to the object during iteration
  *            will lead to undefined behavior.
  *
+ * \callback_note
+ *
  * \version 1.8.0 The function \p H5Aiterate was renamed to H5Aiterate1()
  *                and deprecated in this release.
  * \since 1.0.0
@@ -1212,7 +1212,7 @@ H5_DLL herr_t H5Aiterate1(hid_t loc_id, unsigned *idx, H5A_operator1_t op, void 
  * \loc_id
  * \param[in] idx Index of the attribute to open
  *
- * \return \hid_tv{attribute}
+ * \return \hid_ti{attribute}
  *
  * \deprecation_note{H5Aopen_by_idx()}
  *
@@ -1238,7 +1238,7 @@ H5_DLL hid_t H5Aopen_idx(hid_t loc_id, unsigned idx);
  * \loc_id
  * \param[in] name Attribute name
  *
- * \return \hid_tv{attribute}
+ * \return \hid_ti{attribute}
  *
  * \deprecation_note{H5Aopen_by_name()}
  *
