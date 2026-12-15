@@ -152,6 +152,12 @@ contains
       allocate(pD%tSlots%tg(0))
 
 #ifdef CompileWithMTLN
+      allocate(pD%mtlnInput)
+      allocate(pD%mtlnInput%cables(0))
+      allocate(pD%mtlnInput%connectors(0))
+      allocate(pD%mtlnInput%probes(0))
+      allocate(pD%mtlnInput%generators(0))
+
       allocate(pD%mtln)
       allocate(pD%mtln%cables(0))
       allocate(pD%mtln%probes(0))
