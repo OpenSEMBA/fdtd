@@ -2,6 +2,7 @@ module smbjson_testingTools_m
    use NFDETypes_extension_m
 #ifdef CompileWithMTLN
    use mtln_types_m
+   use mtln_build_m, only: build_mtln
 #endif
    implicit none
 
@@ -83,6 +84,13 @@ contains
    end function
 
 #ifdef CompileWithMTLN
+   ! Builds the MTLN problem from the parsed MTLN description, as the solver
+   ! does after parsing.
+   subroutine buildParsedMTLN(problem)
+      type(Parseador_t), intent(inout) :: problem
+      problem%mtln = build_mtln(problem%mtlnInput, problem%despl)
+   end subroutine
+
    subroutine initializeCablePULParameters(cable, n)
       class(cable_t), pointer, intent(inout) :: cable
       integer :: dimValue = 1

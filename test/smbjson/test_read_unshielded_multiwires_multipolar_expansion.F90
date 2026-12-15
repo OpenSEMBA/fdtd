@@ -14,6 +14,7 @@ integer function test_read_unshielded_multiwires_multipolar_expansion() bind (C)
    ex = expectedProblemDescription()
    parser = parser_t(filename)
    pr = parser%readProblemDescription()
+   call buildParsedMTLN(pr)
    
    call expect_eq(err, ex, pr, ignoreRegions=.true.)
    
