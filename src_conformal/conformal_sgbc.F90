@@ -36,24 +36,32 @@ module conformal_sgbc_m
       logical :: is_sgbc = .false.
       integer(kind=4) :: sgbc_profile_index = 0
       real(kind=rkind) :: lower = 0.0_RKIND, upper = 0.0_RKIND
+      ! Fraction of the dual cell, along the face normal, covered by the sheet.
+      real(kind=rkind) :: coverage = 1.0_RKIND
       type(conformal_sgbc_state_t) :: state
    end type sgbc_t
 
 
 contains
 
-   subroutine conformal_sgbc_init(this, profile, dt, lower_distance, upper_distance, maximum_frequency, resolution, depth, reverse_layers)
+   subroutine conformal_sgbc_init(this, profile, dt, lower_distance, upper_distance, maximum_frequency, resolution, depth, reverse_layers, coverage)
       class(conformal_sgbc_state_t), intent(inout) :: this
       type(SGBCMaterialProfile_t), intent(in) :: profile
       real(kind=RKIND_TIME), intent(in) :: dt
       real(kind=RKIND), intent(in) :: lower_distance, upper_distance, maximum_frequency, resolution
       integer, intent(in) :: depth
       logical, intent(in) :: reverse_layers
+      ! Fraction of the face's dual cell covered by the sheet. Material
+      ! properties are averaged with vacuum over the uncovered part.
+      real(kind=RKIND), intent(in), optional :: coverage
       integer, allocatable :: subdivisions(:)
       real(kind=RKIND), allocatable :: e_ds(:), h_ds(:), e_xi(:), h_xi(:), e_sigma(:), h_sigma(:)
       real(kind=RKIND), allocatable :: cell_eps(:), cell_sigma(:)
       integer :: layer, source_layer, first, last, index
-      real(kind=RKIND) :: fine_step
+      real(kind=RKIND) :: fine_step, fill
+
+      fill = 1.0_RKIND
+      if (present(coverage)) fill = coverage
 
       call this%destroy()
       if (profile%num_layers <= 0) then
@@ -95,10 +103,10 @@ contains
          last = first+subdivisions(source_layer)-1
          fine_step = profile%thickness(source_layer)/real(subdivisions(source_layer), RKIND)
          h_ds(first:last) = fine_step
-         cell_eps(first:last) = profile%eps(source_layer)
-         cell_sigma(first:last) = profile%sigma(source_layer)
-         h_xi(first:last) = profile%mu(source_layer)
-         h_sigma(first:last) = profile%sigmam(source_layer)
+         cell_eps(first:last) = EPSILON_VACUUM+fill*(profile%eps(source_layer)-EPSILON_VACUUM)
+         cell_sigma(first:last) = fill*profile%sigma(source_layer)
+         h_xi(first:last) = MU_VACUUM+fill*(profile%mu(source_layer)-MU_VACUUM)
+         h_sigma(first:last) = fill*profile%sigmam(source_layer)
       end do
       h_ds(0) = lower_distance
       h_ds(this%n) = upper_distance

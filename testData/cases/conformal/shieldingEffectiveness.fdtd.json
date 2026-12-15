@@ -40,6 +40,17 @@
             {"id": 3, "type": "cell", "name": "pw-box", "intervals": [ [ [-1, -1, 1], [3, 3, 35] ] ]},
             {"id": 4, "type": "conformal", "subtype": "surface", "name": "square", 
              "intervals": [],
+             "coordinates": [
+               { "id": 1, "relativePosition": [0, 0, 3.8] },
+               { "id": 2, "relativePosition": [1, 0, 3.8] },
+               { "id": 3, "relativePosition": [2, 0, 3.8] },
+               { "id": 4, "relativePosition": [0, 1, 3.8] },
+               { "id": 5, "relativePosition": [1, 1, 3.8] },
+               { "id": 6, "relativePosition": [2, 1, 3.8] },
+               { "id": 7, "relativePosition": [0, 2, 3.8] },
+               { "id": 8, "relativePosition": [1, 2, 3.8] },
+               { "id": 9, "relativePosition": [2, 2, 3.8] }
+             ],
              "triangles": [
                 [1,2,5], 
                 [4,1,5], 
