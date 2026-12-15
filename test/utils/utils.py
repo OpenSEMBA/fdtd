@@ -238,9 +238,11 @@ def check_values_are_comparable(arr):
         assert True
 
 
-def assert_allclose_to_peak(actual, expected, peak_tolerance=1e-5, err_msg=""):
+def assert_allclose_to_peak(actual, expected, peak_tolerance=1e-5, err_msg="", scale=None):
     # atol scaled to the peak of either array absorbs float32 round-off on near-zero values (an all-zero reference would give atol=0)
-    scale = max(np.max(np.abs(expected)), np.max(np.abs(actual)))
+    # scale replaces that peak when the arrays are weak channels of a larger signal (e.g. cross-polar probes)
+    if scale is None:
+        scale = max(np.max(np.abs(expected)), np.max(np.abs(actual)))
     np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=peak_tolerance * scale, err_msg=err_msg)
 
 

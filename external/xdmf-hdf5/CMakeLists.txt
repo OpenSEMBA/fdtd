@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.15)
 project(
   xdmf-hdf5
   VERSION 0.1.0
-  LANGUAGES Fortran
+  LANGUAGES Fortran C
 )
 
 include(CMakePackageConfigHelpers)
@@ -21,7 +21,15 @@ option(
   ${_xdmf_hdf5_test_default}
 )
 
-find_package(HDF5 REQUIRED COMPONENTS Fortran)
+# The C component is requested explicitly: with a parallel HDF5 2.x package,
+# its configuration only looks for MPI for the requested languages, while the
+# C library always links MPI::MPI_C.
+find_package(HDF5 REQUIRED COMPONENTS C Fortran)
+# HDF5 2.x exports HDF5_PROVIDES_PARALLEL instead of HDF5_ENABLE_PARALLEL,
+# which CMake's FindHDF5 only maps to HDF5_IS_PARALLEL from CMake 4.3.
+if(NOT HDF5_IS_PARALLEL AND HDF5_PROVIDES_PARALLEL)
+  set(HDF5_IS_PARALLEL TRUE)
+endif()
 
 option(
   XDMF_HDF5_ENABLE_MPI

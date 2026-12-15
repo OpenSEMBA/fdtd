@@ -33,10 +33,15 @@ git submodule update --init --recursive
 
 | Service | Purpose | Included tools |
 |---|---|---|
-| `quality` | Compile, test, run examples, and inspect generated output | GNU C/C++/Fortran compilers, CMake, Ninja, MPI, HDF5, Python, and ParaView |
-| `intel-quality` | Validate Intel oneAPI compiler and Intel MPI builds | Intel oneAPI Toolkit 2026.2, Intel MPI, CMake, Ninja, and the Intel HDF5 runtime |
+| `quality` | Compile, test, run examples, and inspect generated output | GNU C/C++/Fortran compilers, CMake, Ninja, MPI, HDF5 2.3.0, Python, and ParaView |
+| `intel-quality` | Validate Intel oneAPI compiler and Intel MPI builds | Intel oneAPI Toolkit 2026.2, Intel MPI, CMake, Ninja, and the bundled Intel HDF5 2.3.0 runtime |
 | `dev` | GNU interactive development and Dev Container | Everything in `quality`, plus Git, GitHub CLI, SSH client, Node/npm, OpenCode, Fortran tools, and debuggers |
 | `intel-dev` | Intel interactive development and Dev Container | Intel oneAPI Toolkit 2026.2 and Intel MPI, plus the development tools and GDB debugging support |
+
+The GNU images build HDF5 2.3.0 with MPI support from source, using
+`scripts/build-hdf5.sh`, and install it in `/opt/hdf5`, which `HDF5_ROOT`
+points to. The build takes a few minutes the first time and Docker reuses the
+layer afterwards.
 
 `quality` intentionally excludes developer-only tools.
 `quality`, `dev`, and `intel-dev` include ParaView.

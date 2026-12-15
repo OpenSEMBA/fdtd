@@ -60,11 +60,32 @@ If you use intel oneapi compiler, make sure to run
 
 #### HDF5 Libraries
 
-GNU builds use the system HDF5 installation by default.
-Intel builds use the bundled serial HDF5 installation unless a different
-installation is selected with `HDF5_ROOT` or `HDF5_DIR`.
+The solver is validated with HDF5 2.3.0. It also builds with older releases,
+such as the HDF5 1.10 packages of Ubuntu 24.04.
 
-You can compile HDF5 for your platform by downloading the latest sources from
+GNU builds use the system HDF5 installation by default.
+Intel builds use the bundled serial HDF5 2.3.0 installation, linked statically,
+unless a different installation is selected with `HDF5_ROOT` or `HDF5_DIR`.
+The bundled files are the official `ubuntu-2404_intel` and `win-vs2022_intel`
+HDF5 2.3.0 binaries, without their examples and debug symbols.
+
+Ubuntu does not package HDF5 2.x.
+`scripts/build-hdf5.sh` builds and installs HDF5 2.3.0 from the official source
+release, the same way the CI workflows and the GNU Docker images do:
+
+```shell
+scripts/build-hdf5.sh serial ~/hdf5-installed
+scripts/build-hdf5.sh parallel ~/hdf5-parallel
+```
+
+The script needs CMake, curl, and C and Fortran compilers.
+The `parallel` flavour builds with MPI through `mpicc` and `mpifort`, and is
+required for parallel movie output.
+Select the installation with `-DHDF5_ROOT=<install-prefix>`, as shown below.
+Add `-DHDF5_USE_STATIC_LIBRARIES=TRUE` to link HDF5 statically, as the release
+builds do: HDF5 2.x links shared libraries when no linkage is requested.
+
+To build HDF5 by hand instead, download the sources from
 the [HDF5 website](https://www.hdfgroup.org/downloads/hdf5/source-code/).
 Extract the archive, then build and install a serial version with:
 

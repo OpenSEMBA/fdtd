@@ -30,14 +30,23 @@ jobs:
     - name: Install required packages
       run: |
         sudo apt update
-        sudo apt install libhdf5-dev libopenmpi-dev
+        sudo apt install libopenmpi-dev
 
+    # Ubuntu 24.04 only packages HDF5 1.10.
+    - name: Build HDF5
+      run: |
+        flavour=${{ matrix.mpi == 'ON' && 'parallel' || 'serial' }}
+        scripts/build-hdf5.sh "$flavour" "$RUNNER_TEMP/hdf5"
+
+    # HDF5 is linked statically so the archive does not depend on it.
     - name: CMake build
       run: |
         cmake -S . -B build \
           -DCMAKE_BUILD_TYPE=${{ matrix.build-type }} \
           -DSEMBA_FDTD_ENABLE_MPI=${{ matrix.mpi }} \
-          -DSEMBA_FDTD_ENABLE_MTLN=${{ matrix.mtln }}
+          -DSEMBA_FDTD_ENABLE_MTLN=${{ matrix.mtln }} \
+          -DHDF5_ROOT="$RUNNER_TEMP/hdf5" \
+          -DHDF5_USE_STATIC_LIBRARIES=TRUE
         cmake --build build -j
 
     - name: Get current date

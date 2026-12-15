@@ -135,7 +135,7 @@ with `SEMBA_FDTD_ENABLE_MPI`.
 
 ## Platform Notes
 
-- **Linux**: Install `libhdf5-dev libopenmpi-dev`; set `-DHDF5_ROOT=<path>` if using precompiled HDF5
+- **Linux**: Install `libhdf5-dev libopenmpi-dev`, or build HDF5 2.3.0 (the version CI uses) with `scripts/build-hdf5.sh serial|parallel <prefix>`; set `-DHDF5_ROOT=<path>` if using precompiled or self-built HDF5
 - **Windows**: Requires Intel OneAPI Base Kit + HPC Kit; use Ninja generator (`-G Ninja`)
 - **WSL2**: See `doc/development.md` for detailed setup with VSCode
 
