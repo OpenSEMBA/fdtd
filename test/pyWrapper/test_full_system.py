@@ -250,7 +250,6 @@ def test_holland(tmp_path):
     assert np.allclose(expected_i_interp, p["current"], rtol=1e-4, atol=5e-5)
 
 
-_FLOATING_SHORT_MESSAGE = b"touches no wire, conductor or PEC boundary"
 
 
 def _holland_with_short_end(tmp_path):
@@ -316,7 +315,7 @@ def test_floating_short_terminal_is_fatal(tmp_path):
     with pytest.raises(AssertionError):
         solver.run()
 
-    assert _FLOATING_SHORT_MESSAGE in solver.output.stdout
+    assert FLOATING_SHORT_MESSAGE in solver.output.stdout
 
 
 @pytest.mark.wires
@@ -329,7 +328,7 @@ def test_short_terminal_on_lossless_dielectric_is_fatal(tmp_path):
     with pytest.raises(AssertionError):
         solver.run()
 
-    assert _FLOATING_SHORT_MESSAGE in solver.output.stdout
+    assert FLOATING_SHORT_MESSAGE in solver.output.stdout
 
 
 @pytest.mark.wires
@@ -342,7 +341,7 @@ def test_short_terminal_on_unconnected_wire_is_fatal(tmp_path):
     with pytest.raises(AssertionError):
         solver.run()
 
-    assert _FLOATING_SHORT_MESSAGE in solver.output.stdout
+    assert FLOATING_SHORT_MESSAGE in solver.output.stdout
 
 
 @pytest.mark.wires
@@ -368,7 +367,7 @@ def test_short_terminal_with_contact_runs(tmp_path, connect):
 
     solver.run()
 
-    assert _FLOATING_SHORT_MESSAGE not in solver.output.stdout
+    assert FLOATING_SHORT_MESSAGE not in solver.output.stdout
 
 
 @no_mtln_skip
