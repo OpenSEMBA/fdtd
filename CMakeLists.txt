@@ -9,7 +9,7 @@ if(WIN32 AND ("$ENV{FC}" MATCHES "ifx"
 	set(CMAKE_Fortran_FLAGS "/fpp" CACHE STRING "Fortran compiler flags")
 endif()
 
-project(semba-fdtd LANGUAGES Fortran C)
+project(semba-fdtd LANGUAGES Fortran C CXX)
 
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
@@ -215,6 +215,8 @@ endif()
 # =========================================
 
 add_subdirectory(external)
+
+add_subdirectory(src_cpp)
 
 add_library(semba-types 
 	"src_main_pub/nfde_types.F90"
