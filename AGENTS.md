@@ -143,6 +143,10 @@ with `SEMBA_FDTD_ENABLE_MPI`.
 
 From `CONTRIBUTING.md`: PRs must pass both unit tests and Python integration tests. AI-generated code is allowed but the contributor is responsible for its correctness. New functionality should include corresponding tests.
 
+**Pull request base:** open PRs against `dev`, and create feature branches from
+`origin/dev`, unless the user says otherwise. `main` only receives merges from
+`dev`.
+
 ## Code Style
 
 Fortran code must follow the conventions in `doc/style.md` (English names
