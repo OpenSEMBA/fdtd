@@ -46,3 +46,50 @@ integer function test_log_msg_sets_fatal_error() bind(C, name="test_log_msg_sets
     end if
     call resetFatalError()
 end function test_log_msg_sets_fatal_error
+
+! print11 and write_report_line reach the report file opened through Report_m.
+integer function test_print11_writes_report() bind(C, name="test_print11_writes_report") result(status)
+    use Report_m
+#ifdef CompileWithMPI
+    use mpi
+#endif
+    implicit none
+
+    character(len=64) :: reportPath
+    character(len=256) :: line
+    integer :: reportUnit, ios, rank
+
+    status = 0
+    ! One file per rank: fdtd_tests may run under mpirun in a shared folder.
+    rank = 0
+#ifdef CompileWithMPI
+    call MPI_Comm_rank(MPI_COMM_WORLD, rank, ios)
+#endif
+    write(reportPath, '(a,i0,a)') 'test_print11_writes_report_', rank, '_Report.txt'
+    call open_report_file(trim(reportPath), .false., ios)
+    if (ios /= 0 .or. .not. report_file_is_open()) then
+        print *, 'test_print11_writes_report FAILED: report file not opened'
+        status = 1
+        return
+    end if
+    call OffPrint
+    call print11(0, '   from print11')
+    call print11(1, 'not from rank 1')
+    call write_report_line('  report only line')
+    call close_report_file()
+
+    open(newunit=reportUnit, file=trim(reportPath), status='old', action='read', iostat=ios)
+    if (ios /= 0) then
+        print *, 'test_print11_writes_report FAILED: report file missing'
+        status = 1
+        return
+    end if
+    read(reportUnit, '(a)', iostat=ios) line
+    if (ios /= 0 .or. trim(line) /= 'from print11') status = 1
+    read(reportUnit, '(a)', iostat=ios) line
+    if (ios /= 0 .or. trim(line) /= 'report only line') status = 1
+    read(reportUnit, '(a)', iostat=ios) line
+    if (ios == 0) status = 1
+    close(reportUnit, status='delete')
+    if (status /= 0) print *, 'test_print11_writes_report FAILED: unexpected report content'
+end function test_print11_writes_report

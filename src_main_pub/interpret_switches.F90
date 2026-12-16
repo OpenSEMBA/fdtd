@@ -173,7 +173,7 @@ contains
 
       character(len=BUFSIZE) :: chari, f, dubuf, buff, binaryPath
       logical :: existiarunningigual, mpidirset, resume3
-      integer(kind=4) :: i, j, position, n, newmpidir
+      integer(kind=4) :: i, j, position, n, newmpidir, reportUnit
       real(kind=RKIND) :: pausetime
       integer(kind=4) :: iostatus = 0
 
@@ -1066,9 +1066,9 @@ contains
          if (l%resume) then
             if ((l%layoutnumber == 0) .or. ((l%layoutnumber == l%num_procs/2) .and. l%stochastic)) then
                !the temporary
-               close (11)
+               call close_report_file()
                l%file11isopen = .false.
-               open(11, file=trim(adjustl(l%nInputRoot))//'_Report.txt', FORM='formatted', POSITION='append')
+               call open_report_file(trim(adjustl(l%nInputRoot))//'_Report.txt', .true.)
                l%file11isopen = .true.
  !!!           if (l%layoutnumber==0) call insertalogtmp !careful, I remove it here because it erases the _log with the credits info
                if (l%resume_fromold) then
@@ -1090,7 +1090,8 @@ contains
             l%freshstart = .TRUE.
             l%resume_fromold = .FALSE.
          end if
-         if (((l%layoutnumber == 0) .or. ((l%layoutnumber == l%num_procs/2) .and. l%stochastic)) .and. l%file11isopen) close (11)
+         if (((l%layoutnumber == 0) .or. ((l%layoutnumber == l%num_procs/2) .and. l%stochastic)) .and. l%file11isopen) &
+            call close_report_file()
          l%file11isopen = .false.
       end if
    !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
@@ -1138,18 +1139,16 @@ contains
          call log_msg(LOG_INFO, 'MAIN', 'Opening _Report.txt file')
          if (l%resume) then
             !the temporary
-            close (11)
+            call close_report_file()
             l%file11isopen = .false.
-            open(11, file=trim(adjustl(l%nInputRoot))//'_Report.txt', FORM='formatted')
-            l%file11isopen = .true.
+            open(newunit=reportUnit, file=trim(adjustl(l%nInputRoot))//'_Report.txt', FORM='formatted', action='read')
             position = 0
             do while (position == 0)
                !the first one is a dummy read
-               read (11, '(a)') l%chdummy
+               read (reportUnit, '(a)') l%chdummy
                position = index(l%chdummy, 'mpirun -n')
             end do
-            close (11)
-            l%file11isopen = .false.
+            close (reportUnit)
             l%opcionesoriginales = l%chdummy
 !
             call removeintraspaces(l%opcionespararesumeo)
@@ -1161,24 +1160,22 @@ contains
             !
          !!!!!!!!!        CLOSE (11, status='delete')
          !!!!!!!!!        l%file11isopen=.false.
-            open(11, file=trim(adjustl(l%nInputRoot))//'_Report.txt', FORM='formatted')
-            l%file11isopen = .true.
+            open(newunit=reportUnit, file=trim(adjustl(l%nInputRoot))//'_Report.txt', FORM='formatted', action='read')
             position = 0
             do while (position == 0)
                !the first one is a dummy read
-               read (11, '(a)') l%chdummy
+               read (reportUnit, '(a)') l%chdummy
                position = index(l%chdummy, '!SLICES')
             end do
             l%slicesoriginales = trim(adjustl(l%chdummy))
-            close (11)
-            l%file11isopen = .false.
-            open(11, file=trim(adjustl(l%nInputRoot))//'_Report.txt', FORM='formatted', POSITION='append')
+            close (reportUnit)
+            call open_report_file(trim(adjustl(l%nInputRoot))//'_Report.txt', .true.)
             l%file11isopen = .true.
             if (l%layoutnumber == 0) call insertalogtmp(l)
          else
-            close (11)
+            call close_report_file()
             l%file11isopen = .false.
-            open(11, file=trim(adjustl(l%nInputRoot))//'_Report.txt', FORM='formatted')
+            call open_report_file(trim(adjustl(l%nInputRoot))//'_Report.txt', .false.)
             l%file11isopen = .true.
             if (l%layoutnumber == 0) call insertalogtmp(l)
          end if
@@ -1199,26 +1196,26 @@ contains
 #endif
          write(dubuf, *) SEPARADOR//SEPARADOR//SEPARADOR
       !!!call print11 (l%layoutnumber, dubuf,.true.)
-         write (11, '(a)') trim(adjustl(dubuf)) !crudely so that l%stochastic can resume
+         call write_report_line(dubuf) !crudely so that l%stochastic can resume
          write(dubuf, *) 'Launched on              ', l%time_out2%fecha(7:8), '/', l%time_out2%fecha(5:6), '/', &
          &                l%time_out2%fecha(1:4), ' ', l%time_out2%hora(1:2), ':', l%time_out2%hora(3:4)
       !!!call print11 (l%layoutnumber, dubuf,.true.)
-         write (11, '(a)') trim(adjustl(dubuf)) !crudely so that l%stochastic can resume
+         call write_report_line(dubuf) !crudely so that l%stochastic can resume
          write(dubuf, *) SEPARADOR//SEPARADOR//SEPARADOR
       !!!call print11 (l%layoutnumber, dubuf,.true.)
-         write (11, '(a)') trim(adjustl(dubuf)) !crudely so that l%stochastic can resume
+         call write_report_line(dubuf) !crudely so that l%stochastic can resume
          write(dubuf, '(a)') 'Launched with total options '
       !!!call print11 (l%layoutnumber, dubuf,.true.)
-         write (11, '(a)') trim(adjustl(dubuf)) !crudely so that l%stochastic can resume
+         call write_report_line(dubuf) !crudely so that l%stochastic can resume
          write(dubuf, *) trim(adjustl(l%opcionestotales))
       !!!call print11 (l%layoutnumber, dubuf,.true.)
-         write (11, '(a)') trim(adjustl(dubuf)) !crudely so that l%stochastic can resume
+         call write_report_line(dubuf) !crudely so that l%stochastic can resume
          write(dubuf, '(a)') 'If later resuming use compulsory options '
       !!!call print11 (l%layoutnumber, dubuf,.true.)
-         write (11, '(a)') trim(adjustl(dubuf)) !crudely so that l%stochastic can resume
+         call write_report_line(dubuf) !crudely so that l%stochastic can resume
          write(dubuf, *) trim(adjustl(l%opcionespararesumeo))
       !!!call print11 (l%layoutnumber, dubuf,.true.)
-         write (11, '(a)') trim(adjustl(dubuf)) !crudely so that l%stochastic can resume
+         call write_report_line(dubuf) !crudely so that l%stochastic can resume
          write(dubuf, *) SEPARADOR//SEPARADOR//SEPARADOR
          call print11(l%layoutnumber, dubuf)
       end if

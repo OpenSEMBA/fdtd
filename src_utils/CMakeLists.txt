@@ -10,6 +10,7 @@ add_library(fdtd-utils
 )
 target_link_libraries(fdtd-utils
  semba-types
+ semba-cpp
 )
 if(WIN32)
   target_link_libraries(fdtd-utils psapi)

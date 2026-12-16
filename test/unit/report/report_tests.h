@@ -16,6 +16,7 @@
 extern "C" {
     int test_log_line_format();
     int test_log_msg_sets_fatal_error();
+    int test_print11_writes_report();
 }
 
 namespace report_test {
@@ -196,6 +197,10 @@ TEST(report, log_line_format) {
 
 TEST(report, log_msg_sets_fatal_error) {
     EXPECT_EQ(0, test_log_msg_sets_fatal_error());
+}
+
+TEST(report, print11_writes_report) {
+    EXPECT_EQ(0, test_print11_writes_report());
 }
 
 #endif // REPORT_TESTS_H
