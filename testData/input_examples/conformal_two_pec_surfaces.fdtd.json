@@ -1,0 +1,38 @@
+{
+  "general": {"timeStep": 1e-12, "numberOfSteps": 1},
+  "mesh": {
+    "grid": {
+      "numberOfCells": [4, 4, 4],
+      "steps": {"x": [1.0], "y": [1.0], "z": [1.0]}
+    },
+    "elements": [
+      {
+        "id": 1,
+        "name": "lower plate",
+        "type": "conformal",
+        "subtype": "surface",
+        "intervals": [[[1, 1, 1.5], [2, 2, 1.5]]],
+        "coordinates": [],
+        "triangles": []
+      },
+      {
+        "id": 2,
+        "name": "upper plate",
+        "type": "conformal",
+        "subtype": "surface",
+        "intervals": [[[2, 2, 2.5], [3, 3, 2.5]]],
+        "coordinates": [],
+        "triangles": []
+      }
+    ]
+  },
+  "materials": [
+    {"id": 1, "name": "PEC", "type": "pec"}
+  ],
+  "boundary": {
+    "all": {"type": "mur"}
+  },
+  "materialAssociations": [
+    {"materialId": 1, "elementIds": [1, 2]}
+  ]
+}
