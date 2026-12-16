@@ -7,6 +7,7 @@ add_library(semba-cpp
 	"interop/interop.cpp"
 	"interop/cpp_interop.F90"
 	"report/logger.cpp"
+	"utils/filesystem.cpp"
 )
 target_include_directories(semba-cpp PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_features(semba-cpp PUBLIC cxx_std_17)
