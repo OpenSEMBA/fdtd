@@ -14,5 +14,6 @@ add_library(report_tests "report_tests.cpp")
 
 target_link_libraries(report_tests
     report_test_fortran
+    semba-cpp
     GTest::gtest
 )

@@ -2,10 +2,11 @@ message(STATUS "Creating build system for semba-cpp")
 
 # C++ side of the Fortran to C++ migration (#550). C++ exposes extern "C"
 # functions declared in include/semba; Fortran calls them through the bind(c)
-# interfaces in the *.F90 files of this library.
+# interfaces in the *.F90 files of this library and of the Fortran wrappers.
 add_library(semba-cpp
 	"interop/interop.cpp"
 	"interop/cpp_interop.F90"
+	"report/logger.cpp"
 )
 target_include_directories(semba-cpp PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_features(semba-cpp PUBLIC cxx_std_17)
