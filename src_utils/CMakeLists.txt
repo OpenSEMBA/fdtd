@@ -6,7 +6,6 @@ add_library(fdtd-utils
   "logUtils.F90"
   "systemMemory.F90"
   "systemMemory.c"
-  "filesystemAdapter.c"
 )
 target_link_libraries(fdtd-utils
  semba-types

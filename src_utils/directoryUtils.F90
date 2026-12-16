@@ -1,6 +1,8 @@
+! Path helpers and filesystem operations. The operations call
+! semba::utils (src_cpp/utils/filesystem.cpp), which uses std::filesystem.
 module directoryUtils_m
    use FDETYPES_m
-   use iso_c_binding, only: c_char, c_int, c_null_char
+   use iso_c_binding, only: c_char, c_int, c_size_t
    implicit none
    private
 
@@ -20,33 +22,38 @@ module directoryUtils_m
    public :: set_aside_previous_files
    public :: get_path_separator
 
-   abstract interface
-      integer(c_int) function native_path_operation(path) bind(C)
-         import :: c_char, c_int
-         character(kind=c_char), intent(in) :: path(*)
-      end function native_path_operation
-   end interface
-
    interface
-      integer(c_int) function fdtd_create_directories(path) bind(C, name='fdtd_create_directories')
-         import :: c_char, c_int
+      integer(c_int) function semba_fs_is_directory(path, pathLength) bind(c, name="semba_fs_is_directory")
+         import :: c_char, c_int, c_size_t
          character(kind=c_char), intent(in) :: path(*)
-      end function fdtd_create_directories
+         integer(c_size_t), value :: pathLength
+      end function semba_fs_is_directory
 
-      integer(c_int) function fdtd_remove_tree(path) bind(C, name='fdtd_remove_tree')
-         import :: c_char, c_int
+      integer(c_int) function semba_fs_create_directories(path, pathLength) &
+         bind(c, name="semba_fs_create_directories")
+         import :: c_char, c_int, c_size_t
          character(kind=c_char), intent(in) :: path(*)
-      end function fdtd_remove_tree
+         integer(c_size_t), value :: pathLength
+      end function semba_fs_create_directories
 
-      integer(c_int) function fdtd_delete_file(path) bind(C, name='fdtd_delete_file')
-         import :: c_char, c_int
+      integer(c_int) function semba_fs_remove_tree(path, pathLength) bind(c, name="semba_fs_remove_tree")
+         import :: c_char, c_int, c_size_t
          character(kind=c_char), intent(in) :: path(*)
-      end function fdtd_delete_file
+         integer(c_size_t), value :: pathLength
+      end function semba_fs_remove_tree
 
-      integer(c_int) function fdtd_atomic_replace(source, targetValue) bind(C, name='fdtd_atomic_replace')
-         import :: c_char, c_int
-         character(kind=c_char), intent(in) :: source(*), targetValue(*)
-      end function fdtd_atomic_replace
+      integer(c_int) function semba_fs_remove_file(path, pathLength) bind(c, name="semba_fs_remove_file")
+         import :: c_char, c_int, c_size_t
+         character(kind=c_char), intent(in) :: path(*)
+         integer(c_size_t), value :: pathLength
+      end function semba_fs_remove_file
+
+      integer(c_int) function semba_fs_replace_file(source, sourceLength, targetPath, targetLength) &
+         bind(c, name="semba_fs_replace_file")
+         import :: c_char, c_int, c_size_t
+         character(kind=c_char), intent(in) :: source(*), targetPath(*)
+         integer(c_size_t), value :: sourceLength, targetLength
+      end function semba_fs_replace_file
    end interface
 
 contains
@@ -67,19 +74,8 @@ contains
    function folder_exists(path) result(exists)
       character(len=*), intent(in) :: path
       logical :: exists
-      character(len=BUFSIZE) :: p
 
-      p = trim(path)
-      if (index(p, '\') > 0) then
-         p = trim(p)//"\"
-      else
-         p = trim(p)//"/"
-      end if
-#ifdef GNUCompiler
-      inquire (file=p, exist=exists)
-#else
-      inquire (directory=p, exist=exists)
-#endif
+      exists = semba_fs_is_directory(path, len_trim(path, c_size_t)) /= 0
    end function folder_exists
 
    !------------------------------------------------------------
@@ -161,7 +157,7 @@ contains
          return
       end if
 
-      call call_native_path_operation(path, fdtd_create_directories, ios)
+      ios = semba_fs_create_directories(path, len_trim(path, c_size_t))
    end subroutine create_folder
 
    !------------------------------------------------------------
@@ -176,7 +172,7 @@ contains
          return
       end if
 
-      call call_native_path_operation(path, fdtd_remove_tree, ios)
+      ios = semba_fs_remove_tree(path, len_trim(path, c_size_t))
 
    end subroutine remove_folder
 
@@ -233,7 +229,7 @@ contains
          return
       end if
 
-      call call_native_path_operation(path, fdtd_delete_file, ios)
+      ios = semba_fs_remove_file(path, len_trim(path, c_size_t))
 
    end subroutine delete_file
 
@@ -349,41 +345,13 @@ contains
       end do
    end subroutine set_aside_previous_files
 
+   ! Renames source to targetValue, replacing targetValue if it exists.
    subroutine atomic_replace_file(source, targetValue, ios)
       character(len=*), intent(in) :: source, targetValue
       integer, intent(out) :: ios
-      character(kind=c_char), allocatable :: c_source(:), c_target(:)
-      integer :: i, source_length, target_length
 
-      source_length = len_trim(source)
-      target_length = len_trim(targetValue)
-      allocate (c_source(source_length + 1), c_target(target_length + 1))
-      do i = 1, source_length
-         c_source(i) = source(i:i)
-      end do
-      do i = 1, target_length
-         c_target(i) = targetValue(i:i)
-      end do
-      c_source(source_length + 1) = c_null_char
-      c_target(target_length + 1) = c_null_char
-      ios = fdtd_atomic_replace(c_source, c_target)
+      ios = semba_fs_replace_file(source, len_trim(source, c_size_t), targetValue, len_trim(targetValue, c_size_t))
    end subroutine atomic_replace_file
-
-   subroutine call_native_path_operation(path, operation, ios)
-      character(len=*), intent(in) :: path
-      procedure(native_path_operation) :: operation
-      integer, intent(out) :: ios
-      character(kind=c_char), allocatable :: c_path(:)
-      integer :: i, path_length
-
-      path_length = len_trim(path)
-      allocate (c_path(path_length + 1))
-      do i = 1, path_length
-         c_path(i) = path(i:i)
-      end do
-      c_path(path_length + 1) = c_null_char
-      ios = operation(c_path)
-   end subroutine call_native_path_operation
 
    function get_path_separator() result(sep)
       character(len=1) :: sep
