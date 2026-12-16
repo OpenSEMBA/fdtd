@@ -974,7 +974,14 @@ def _sgbc_resistances(tmp_path, angle, filename):
         thickness=layer["thickness"],
         width=120e-3,
     )
-    return R_meas, R_th
+    return R_meas, R_th, solver
+
+
+def _staircase_length(solver):
+    """Length of the stepped sheet along its x- and z-normal faces."""
+    sheet = next(e for e in solver["mesh"]["elements"] if e["name"] == "PlaneLossy")
+    cells = sum(abs(b[0] - a[0]) + abs(b[2] - a[2]) for a, b in sheet["intervals"])
+    return cells * solver["mesh"]["grid"]["steps"]["x"][0]
 
 
 # The sheet is fed by wire generators, which only the MTLN wire model places.
@@ -986,7 +993,7 @@ def _sgbc_resistances(tmp_path, angle, filename):
 @pytest.mark.parametrize("angle", [20, 40, 60, 80])
 def test_conformal_sgbc_resistance(tmp_path, angle):
     """Verify SGBC resistance matches the analytical result if meshed conformal."""
-    R_meas, R_th = _sgbc_resistances(tmp_path, angle, f"cPlane_{angle}.fdtd.json")
+    R_meas, R_th, _ = _sgbc_resistances(tmp_path, angle, f"cPlane_{angle}.fdtd.json")
     relative_error = np.abs(R_meas - R_th) / R_th
     assert relative_error < 0.02, (
         f"{angle} deg: measured {R_meas:.3f} ohm, expected {R_th:.3f} ohm "
@@ -1000,10 +1007,26 @@ def test_conformal_sgbc_resistance(tmp_path, angle):
 @pytest.mark.probes
 @pytest.mark.parametrize("angle", [20, 40, 60, 80])
 def test_staircase_sgbc_resistance(tmp_path, angle):
-    """Verify staircase SGBC resistance exceeds the analytical result."""
-    R_meas, R_th = _sgbc_resistances(tmp_path, angle, f"cPlane_{angle}_sc.fdtd.json")
+    """Verify staircase SGBC resistance follows the steps, above the slant result."""
+    R_meas, R_th, solver = _sgbc_resistances(tmp_path, angle, f"cPlane_{angle}_sc.fdtd.json")
     assert R_meas > R_th, (
         f"{angle} deg: measured {R_meas:.3f} ohm, expected more than {R_th:.3f} ohm"
+    )
+
+    # The current runs along the steps. The structured SGBC reads 4-8 % below
+    # the stepped path; an open sheet would read far above it.
+    layer = solver.getMaterialProperties("Surface_impedance_material")["layers"][0]
+    R_stair = R_sheet(
+        sigma=layer["electricConductivity"],
+        L=_staircase_length(solver),
+        theta=0.0,
+        thickness=layer["thickness"],
+        width=120e-3,
+    )
+    relative_error = np.abs(R_meas - R_stair) / R_stair
+    assert relative_error < 0.10, (
+        f"{angle} deg: measured {R_meas:.3f} ohm, stepped path {R_stair:.3f} ohm "
+        f"(relative error {relative_error:.2%})"
     )
 
 
