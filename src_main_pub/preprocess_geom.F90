@@ -5804,6 +5804,7 @@ contains
          integer(kind=4) :: cell(3)
          integer(kind=4) :: previous_faces
          type(face_t), dimension(:), allocatable :: combined_faces
+         logical, dimension(:), allocatable :: accept_face
          integer(kind=4), intent(in) :: type
          logical, intent(in) :: is_sgbc
          integer(kind=4), intent(in) :: profile_index
@@ -5816,7 +5817,8 @@ contains
             ! the global PEC medium metadata.
             if (is_sgbc .and. conformal_media%face_media(j)%ratio == 0.0_RKIND) cycle
             if (conformal_media%face_media(j)%ratio /= 0) then
-               face_media = num_media + findloc(face_ratios, conformal_media%face_media(j)%ratio, 1)
+               face_media = num_media + minloc(abs(face_ratios - conformal_media%face_media(j)%ratio), 1)
+               ! face_media = num_media + findloc(face_ratios, conformal_media%face_media(j)%ratio, 1)
                sgg%Med(face_media)%Is%ConformalPEC = .not. is_sgbc
                sgg%Med(face_media)%Is%ConformalSGBC = is_sgbc
                sgg%Med(face_media)%Is%Needed = .TRUE.
@@ -5840,20 +5842,38 @@ contains
             end if
             previous_faces = 0
             if (allocated(sgg%Med(face_media)%ConformalFace)) previous_faces = ubound(sgg%Med(face_media)%ConformalFace, 1)
+            allocate(accept_face(conformal_media%face_media(j)%size))
+            accept_face = .false.
             accepted_faces = 0
-            do k = 1, conformal_media%face_media(j)%size
-               cell(:) = conformal_media%face_media(j)%faces(k)%cell(:)
-               direction = conformal_media%face_media(j)%faces(k)%direction
-               if (.not. faceInMediaArray(media, direction, cell)) cycle
-               if (.not. faceInLocalAlloc(direction, cell)) cycle
-               select case(direction)
-               case(F_X); existing_face_media = media%sggMiHx(cell(1), cell(2), cell(3))
-               case(F_Y); existing_face_media = media%sggMiHy(cell(1), cell(2), cell(3))
-               case(F_Z); existing_face_media = media%sggMiHz(cell(1), cell(2), cell(3))
-               end select
-               if (sgg%Med(existing_face_media)%Priority <= sgg%Med(face_media)%Priority) &
-                  accepted_faces = accepted_faces+1
-            end do
+            block
+               type(fhash_tbl_t) :: seen_faces
+               integer(kind=4) :: face_key(4)
+               integer :: l, stat
+
+               call seen_faces%allocate(max(127, previous_faces + conformal_media%face_media(j)%size))
+               do l = 1, previous_faces
+                  face_key = [sgg%Med(face_media)%ConformalFace(l)%cell, sgg%Med(face_media)%ConformalFace(l)%direction]
+                  call seen_faces%set(fhash_key(face_key), 1)
+               end do
+               do k = 1, conformal_media%face_media(j)%size
+                  cell(:) = conformal_media%face_media(j)%faces(k)%cell(:)
+                  direction = conformal_media%face_media(j)%faces(k)%direction
+                  if (.not. faceInMediaArray(media, direction, cell)) cycle
+                  if (.not. faceInLocalAlloc(direction, cell)) cycle
+                  select case(direction)
+                  case(F_X); existing_face_media = media%sggMiHx(cell(1), cell(2), cell(3))
+                  case(F_Y); existing_face_media = media%sggMiHy(cell(1), cell(2), cell(3))
+                  case(F_Z); existing_face_media = media%sggMiHz(cell(1), cell(2), cell(3))
+                  end select
+                  if (sgg%Med(existing_face_media)%Priority > sgg%Med(face_media)%Priority) cycle
+                  face_key = [cell, direction]
+                  call seen_faces%check_key(fhash_key(face_key), stat)
+                  if (stat == 0) cycle
+                  call seen_faces%set(fhash_key(face_key), 1)
+                  accept_face(k) = .true.
+                  accepted_faces = accepted_faces + 1
+               end do
+            end block
             allocate(combined_faces(previous_faces + accepted_faces))
             if (previous_faces > 0) combined_faces(1:previous_faces) = sgg%Med(face_media)%ConformalFace
             next_face = previous_faces
@@ -5886,13 +5906,14 @@ contains
                case(F_Z)
                   media%sggMiHz(cell(1), cell(2), cell(3)) = face_media
                end select
-               if (.not. faceInLocalAlloc(direction, cell)) cycle
+               if (.not. accept_face(k)) cycle
                next_face = next_face+1
                combined_faces(next_face) = conformal_media%face_media(j)%faces(k)
                if (is_sgbc) then 
                   combined_faces(next_face)%sgbc_profile_index = profile_index
                end if
             end do
+            deallocate(accept_face)
             call move_alloc(combined_faces, sgg%Med(face_media)%ConformalFace)
          end do
       end subroutine
@@ -5937,7 +5958,8 @@ contains
          do j = 1, conformal_media%n_edges_media
             if (conformal_media%edge_media(j)%ratio /= 0) then
             ! if (conformal_media%edge_media(j)%ratio /= 0 .or. conformal_media%edge_media(j)%is_two_sided) then
-               edge_media = num_media + findloc(edge_ratios, conformal_media%edge_media(j)%ratio,1)
+               edge_media = num_media + minloc(abs(edge_ratios - conformal_media%edge_media(j)%ratio),1)
+               ! edge_media = num_media + findloc(edge_ratios, conformal_media%edge_media(j)%ratio,1)
                sgg%Med(edge_media)%Is%ConformalPEC = .not. is_sgbc
                sgg%Med(edge_media)%Is%ConformalSGBC = is_sgbc
                sgg%Med(edge_media)%Is%Needed = .TRUE.
@@ -5963,22 +5985,41 @@ contains
             if (allocated(sgg%Med(edge_media)%ConformalEdge)) previous_edges = ubound(sgg%Med(edge_media)%ConformalEdge, 1)
             allocate(accept_edge(conformal_media%edge_media(j)%size))
             accepted_edges = 0
-            do k = 1, conformal_media%edge_media(j)%size
-               cell(:) = conformal_media%edge_media(j)%edges(k)%cell(:)
-               direction = conformal_media%edge_media(j)%edges(k)%direction
-               accept_edge(k) = edgeInMediaArray(media, direction, cell) .and. edgeInLocalAlloc(direction, cell)
-               if (accept_edge(k) .and. is_sgbc) then
-                  select case (direction)
-                  case (E_X); existing_edge_media = media%sggMiEx(cell(1), cell(2), cell(3))
-                  case (E_Y); existing_edge_media = media%sggMiEy(cell(1), cell(2), cell(3))
-                  case (E_Z); existing_edge_media = media%sggMiEz(cell(1), cell(2), cell(3))
-                  case default; existing_edge_media = 0
-                  end select
-                  ! An SGBC sheet only claims an edge that no higher-priority medium owns.
-                  accept_edge(k) = sgg%Med(existing_edge_media)%Priority <= prior_CS
-               end if
-               if (accept_edge(k)) accepted_edges = accepted_edges + 1
-            end do
+            block
+               type(fhash_tbl_t) :: seen_edges
+               integer(kind=4) :: edge_key(4)
+               integer :: l, stat
+
+               call seen_edges%allocate(max(127, previous_edges + conformal_media%edge_media(j)%size))
+               do l = 1, previous_edges
+                  edge_key = [sgg%Med(edge_media)%ConformalEdge(l)%cell, sgg%Med(edge_media)%ConformalEdge(l)%direction]
+                  call seen_edges%set(fhash_key(edge_key), 1)
+               end do
+               do k = 1, conformal_media%edge_media(j)%size
+                  cell(:) = conformal_media%edge_media(j)%edges(k)%cell(:)
+                  direction = conformal_media%edge_media(j)%edges(k)%direction
+                  accept_edge(k) = edgeInMediaArray(media, direction, cell) .and. edgeInLocalAlloc(direction, cell)
+                  if (accept_edge(k) .and. is_sgbc) then
+                     select case (direction)
+                     case (E_X); existing_edge_media = media%sggMiEx(cell(1), cell(2), cell(3))
+                     case (E_Y); existing_edge_media = media%sggMiEy(cell(1), cell(2), cell(3))
+                     case (E_Z); existing_edge_media = media%sggMiEz(cell(1), cell(2), cell(3))
+                     case default; existing_edge_media = 0
+                     end select
+                     ! An SGBC sheet only claims an edge that no higher-priority medium owns.
+                     accept_edge(k) = sgg%Med(existing_edge_media)%Priority <= prior_CS
+                  end if
+                  if (accept_edge(k)) then
+                     edge_key = [cell, direction]
+                     call seen_edges%check_key(fhash_key(edge_key), stat)
+                     accept_edge(k) = stat /= 0
+                     if (accept_edge(k)) then
+                        call seen_edges%set(fhash_key(edge_key), 1)
+                        accepted_edges = accepted_edges + 1
+                     end if
+                  end if
+               end do
+            end block
             allocate(combined_edges(previous_edges + accepted_edges))
             if (previous_edges > 0) combined_edges(1:previous_edges) = sgg%Med(edge_media)%ConformalEdge
             next_edge = previous_edges
@@ -6003,6 +6044,11 @@ contains
             deallocate(accept_edge)
             call move_alloc(combined_edges, sgg%Med(edge_media)%ConformalEdge)
          end do
+      end subroutine
+
+      subroutine filterAcceptedEdges()
+
+
       end subroutine
 
       subroutine addUndetectedBorderFaces(sgg, media, conformal_media, num_media, edge_ratios, side_map)

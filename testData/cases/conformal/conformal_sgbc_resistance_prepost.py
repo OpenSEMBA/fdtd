@@ -155,7 +155,7 @@ def compareR(th, V, I, msh):
 
 # %% Run solver
 print('angle mesher r_sim      r_th        e(%)')
-for th in [20]:
+for th in [60]:
     fn = 'cPlane_'+str(th)+'_sc.fdtd.json'
     # fn = 'lossyPlaneResistance_salva_corrections.fdtd.json'
     solver = FDTD(input_filename = fn, path_to_exe=SEMBA_EXE)
@@ -164,7 +164,7 @@ for th in [20]:
     p = Probe(solver.getSolvedProbeFolders("Bulk probe")[0])
 
     V, I = transform(p)
-    compareR(20, V, I, 'sc')
+    compareR(60, V, I, 'sc')
 
     fn = 'cPlane_'+str(th)+'.fdtd.json'
     # fn = 'lossyPlaneResistance_salva_corrections.fdtd.json'
@@ -174,18 +174,18 @@ for th in [20]:
     p = Probe(solver.getSolvedProbeFolders("Bulk probe")[0])
 
     V, I = transform(p)
-    compareR(20, V, I, 'conf')
+    compareR(60, V, I, 'conf')
 
 # %%
 fn = 'cPlane_20.fdtd.json'
 # fn = 'lossyPlaneResistance_salva_corrections.fdtd.json'
-solver = FDTD(input_filename = fn, path_to_exe=SEMBA_EXE)
+solver = FDTD(input_filename = fn, path_to_exe=SEMBA_EXE, flags=[''])
 solver.cleanUp()
 solver.run()
 p = Probe(solver.getSolvedProbeFolders("Bulk probe")[0])
 
 V, I = transform(p)
-compareR(20, V, I, 'sc')
+compareR(20, V, I, 'conf')
 
 
 # %% Postprocess

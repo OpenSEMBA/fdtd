@@ -943,17 +943,10 @@ def test_conformal_sgbc_shielding_effectiveness(tmp_path):
 
     assert np.allclose(fdtd_s21_db, anal_s21_db, rtol=0.05)
 
-# The sheet is fed by wire generators, which only the MTLN wire model places.
-@no_mtln_skip
-@pytest.mark.mtln
-@pytest.mark.sgbc
-@pytest.mark.probes
-@pytest.mark.conformal
-def test_conformal_sgbc_resistance(tmp_path):
-    """Verify SGBC resistance matches the analytical result if meshed conformal."""
+def _sgbc_resistances(tmp_path, angle, filename):
     setNgspice(tmp_path)
 
-    fn = CASES_FOLDER + "conformal/lossyPlaneResistance_salva_corrections.fdtd.json"
+    fn = CASES_FOLDER + f"conformal/{filename}"
     solver = FDTD(fn, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
 
     solver.run()
@@ -977,12 +970,42 @@ def test_conformal_sgbc_resistance(tmp_path):
     R_th = R_sheet(
         sigma=layer["electricConductivity"],
         L=216e-3,
-        theta=29.054,
+        theta=angle,
         thickness=layer["thickness"],
         width=120e-3,
     )
+    return R_meas, R_th
 
-    assert np.abs(R_meas - R_th) / R_th < 0.02
+
+# The sheet is fed by wire generators, which only the MTLN wire model places.
+@no_mtln_skip
+@pytest.mark.mtln
+@pytest.mark.sgbc
+@pytest.mark.probes
+@pytest.mark.conformal
+@pytest.mark.parametrize("angle", [20, 40, 60, 80])
+def test_conformal_sgbc_resistance(tmp_path, angle):
+    """Verify SGBC resistance matches the analytical result if meshed conformal."""
+    R_meas, R_th = _sgbc_resistances(tmp_path, angle, f"cPlane_{angle}.fdtd.json")
+    relative_error = np.abs(R_meas - R_th) / R_th
+    assert relative_error < 0.02, (
+        f"{angle} deg: measured {R_meas:.3f} ohm, expected {R_th:.3f} ohm "
+        f"(relative error {relative_error:.2%})"
+    )
+
+
+@no_mtln_skip
+@pytest.mark.mtln
+@pytest.mark.sgbc
+@pytest.mark.probes
+@pytest.mark.parametrize("angle", [20, 40, 60, 80])
+def test_staircase_sgbc_resistance(tmp_path, angle):
+    """Verify staircase SGBC resistance exceeds the analytical result."""
+    R_meas, R_th = _sgbc_resistances(tmp_path, angle, f"cPlane_{angle}_sc.fdtd.json")
+    assert R_meas > R_th, (
+        f"{angle} deg: measured {R_meas:.3f} ohm, expected more than {R_th:.3f} ohm"
+    )
+
 
 @pytest.mark.conformal
 @pytest.mark.sgbc
