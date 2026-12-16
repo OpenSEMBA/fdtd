@@ -331,6 +331,7 @@ add_library(semba-main
  target_link_libraries(semba-main
 		semba-outputs
 		fdtd-utils
+		semba-cpp
 		conformal
 		fhash
 		${OUTPUT_LIBRARIES}
@@ -352,6 +353,10 @@ if(SEMBA_FDTD_EXECUTABLE)
 		target_link_libraries(semba-fdtd semba-main semba-reports fdtd-utils)
 	endif()
 	target_link_libraries(semba-fdtd ${MPI_Fortran_LIBRARIES})
+	# semba-main contains C++ code, so CMake would link with the C++ driver.
+	# The Fortran driver is needed for the Fortran main program (ifx provides
+	# it in for_main.o); CMake adds the C++ runtime libraries itself.
+	set_target_properties(semba-fdtd PROPERTIES LINKER_LANGUAGE Fortran)
 endif()
 
 
