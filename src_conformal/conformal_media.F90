@@ -1033,6 +1033,7 @@ contains
       if (.not. allocated(cell_ratio_map%keys)) allocate(cell_ratio_map%keys(0))
       do i = 1, size(faces_media)
          do j = 1, size(faces_media(i)%faces)
+            if (faces_media(i)%faces(j)%ratio /= 0.0) &
             call cell_ratio_map%addFaceRatio(faces_media(i)%faces(j)%cell, faces_media(i)%faces(j)%direction, faces_media(i)%faces(j)%ratio)
          end do
       end do
