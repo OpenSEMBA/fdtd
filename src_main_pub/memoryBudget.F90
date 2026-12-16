@@ -1,7 +1,12 @@
+! Memory budget of the solver. The estimate of the solver arrays reads Fortran
+! derived types and stays here; the budget check itself, its MPI reductions
+! and its messages are semba::memory (src_cpp/memory).
 module memoryBudget_m
    use FDETYPES_m
-   use Report_m, only: log_msg, LOG_INFO, LOG_WARN, LOG_FATAL
-   use systemMemory_m, only: system_memory_t, read_system_memory, system_host_name
+   use iso_c_binding, only: c_char, c_int, c_int32_t, c_int64_t, c_size_t
+   use Report_m, only: log_msg, LOG_FATAL, abort_run
+   use cpp_interop_m, only: cpp_last_error
+   use systemMemory_m, only: system_memory_t, system_memory_c_t, read_system_memory, to_c_memory
    implicit none
    private
 
@@ -13,7 +18,6 @@ module memoryBudget_m
    public :: format_memory_verdict_message
 
    integer, parameter :: HOST_NAME_LENGTH = 256
-   integer(kind=8), parameter :: UNKNOWN_MEMORY = huge(1_8)/4_8
 
    type, public :: memory_estimate_t
       integer(kind=8) :: fieldBytes = 0_8
@@ -34,6 +38,55 @@ module memoryBudget_m
       integer(kind=4) :: commSize = 1_4
       character(len=HOST_NAME_LENGTH) :: offenderNode = ''
    end type memory_verdict_t
+
+   ! Mirrors semba_memory_verdict_t in semba/memory/memory_budget.h.
+   type, bind(c) :: memory_verdict_c_t
+      integer(c_int64_t) :: requiredBytes = 0
+      integer(c_int64_t) :: availableBytes = 0
+      integer(c_int64_t) :: shortfallBytes = 0
+      integer(c_int32_t) :: checked = 0
+      integer(c_int32_t) :: fits = 1
+      integer(c_int32_t) :: offenderRank = 0
+      integer(c_int32_t) :: reportingRank = 0
+      integer(c_int32_t) :: commSize = 1
+      character(kind=c_char) :: offenderNode(HOST_NAME_LENGTH) = ' '
+   end type memory_verdict_c_t
+
+   interface
+      integer(c_int) function semba_evaluate_memory_budget(pendingBytes, memory, comm, verdict) &
+         bind(c, name="semba_evaluate_memory_budget")
+         import :: c_int, c_int64_t, system_memory_c_t, memory_verdict_c_t
+         integer(c_int64_t), value :: pendingBytes
+         type(system_memory_c_t), intent(in) :: memory
+         integer(c_int), value :: comm
+         type(memory_verdict_c_t), intent(out) :: verdict
+      end function semba_evaluate_memory_budget
+
+      integer(c_int) function semba_report_memory_verdict(verdict, context, contextLength) &
+         bind(c, name="semba_report_memory_verdict")
+         import :: c_int, c_char, c_size_t, memory_verdict_c_t
+         type(memory_verdict_c_t), intent(in) :: verdict
+         character(kind=c_char), intent(in) :: context(*)
+         integer(c_size_t), value :: contextLength
+      end function semba_report_memory_verdict
+
+      subroutine semba_format_memory_amount(bytes, buffer, bufferLength) bind(c, name="semba_format_memory_amount")
+         import :: c_int64_t, c_char, c_size_t
+         integer(c_int64_t), value :: bytes
+         character(kind=c_char), intent(out) :: buffer(*)
+         integer(c_size_t), value :: bufferLength
+      end subroutine semba_format_memory_amount
+
+      subroutine semba_format_memory_verdict_message(verdict, context, contextLength, buffer, bufferLength) &
+         bind(c, name="semba_format_memory_verdict_message")
+         import :: c_char, c_size_t, memory_verdict_c_t
+         type(memory_verdict_c_t), intent(in) :: verdict
+         character(kind=c_char), intent(in) :: context(*)
+         integer(c_size_t), value :: contextLength
+         character(kind=c_char), intent(out) :: buffer(*)
+         integer(c_size_t), value :: bufferLength
+      end subroutine semba_format_memory_verdict_message
+   end interface
 
 contains
 
@@ -131,126 +184,16 @@ contains
       type(system_memory_t), intent(in) :: status
       integer(kind=4), intent(in) :: comm
       type(memory_verdict_t), intent(out) :: verdict
+      type(memory_verdict_c_t) :: cVerdict
 
-#ifdef CompileWithMPI
-      integer(kind=4) :: ierr
-      integer(kind=4) :: commRank
-      integer(kind=4) :: commSize
-      integer(kind=4) :: nodeComm
-      integer(kind=4) :: nodeRank
-      integer(kind=4) :: nodeSize
-      integer(kind=4) :: candidate
-      integer(kind=8) :: localAvailable
-      integer(kind=8) :: nodeAvailable
-      integer(kind=8) :: localHeadroom
-      integer(kind=8) :: localShortfall
-      integer(kind=8) :: maxShortfall
-      integer(kind=8) :: shareBytes(2)
-      character(len=HOST_NAME_LENGTH) :: hostName
-      logical :: splitSucceeded
-      logical :: localKnown, checkKnown
-
-      verdict = memory_verdict_t()
-      call MPI_Comm_rank(comm, commRank, ierr)
-      call MPI_Comm_size(comm, commSize, ierr)
-      verdict%reportingRank = commRank
-      verdict%commSize = commSize
-
-      splitSucceeded = .true.
-      call MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, 0_4, MPI_INFO_NULL, nodeComm, ierr)
-      if (ierr /= MPI_SUCCESS) then
-         splitSucceeded = .false.
-         nodeComm = comm
+      if (semba_evaluate_memory_budget(int(pendingBytes, c_int64_t), to_c_memory(status), &
+                                       int(comm, c_int), cVerdict) /= 0) then
+         call log_msg(LOG_FATAL, 'MEMORY', 'memory check failed: '//cpp_last_error())
       end if
-      call MPI_Comm_rank(nodeComm, nodeRank, ierr)
-      call MPI_Comm_size(nodeComm, nodeSize, ierr)
-
-      if (status%availableKnown) then
-         localAvailable = status%availableBytes
-      else
-         localAvailable = UNKNOWN_MEMORY
-      end if
-      call MPI_Allreduce(localAvailable, nodeAvailable, 1_4, MPI_INTEGER8, MPI_MIN, nodeComm, ierr)
-
-      localKnown = status%availableKnown
-      call MPI_Allreduce(localKnown, checkKnown, 1_4, MPI_LOGICAL, MPI_LAND, comm, ierr)
-      if (.not. checkKnown) then
-         verdict%checked = .false.
-         verdict%fits = .true.
-         if (splitSucceeded) call MPI_Comm_free(nodeComm, ierr)
-         return
-      end if
-
-      localHeadroom = 0_8
-      if (nodeAvailable /= UNKNOWN_MEMORY) then
-         localHeadroom = nodeAvailable / max(1_4, nodeSize)
-      end if
-      if (status%limitKnown .and. status%processLimitBytes > 0_8) then
-         localHeadroom = min(localHeadroom, max(0_8, status%processLimitBytes - process_used_bytes(status)))
-      end if
-
-      verdict%checked = nodeAvailable /= UNKNOWN_MEMORY
-      verdict%requiredBytes = pendingBytes
-      verdict%availableBytes = localHeadroom
-      verdict%shortfallBytes = max(0_8, pendingBytes - localHeadroom)
-      verdict%offenderRank = commRank
-
-      call MPI_Allreduce(verdict%shortfallBytes, maxShortfall, 1_4, MPI_INTEGER8, MPI_MAX, comm, ierr)
-      if (maxShortfall <= 0_8) then
-         verdict%fits = .true.
-         verdict%shortfallBytes = 0_8
-      else
-         verdict%fits = .false.
-         candidate = merge(commRank, -1_4, verdict%shortfallBytes == maxShortfall)
-         call MPI_Allreduce(candidate, verdict%offenderRank, 1_4, MPI_INTEGER, MPI_MAX, comm, ierr)
-
-         hostName = system_host_name()
-         call MPI_Bcast(hostName, HOST_NAME_LENGTH, MPI_CHARACTER, verdict%offenderRank, comm, ierr)
-         verdict%offenderNode = hostName
-
-         shareBytes = [verdict%requiredBytes, verdict%availableBytes]
-         call MPI_Bcast(shareBytes, 2_4, MPI_INTEGER8, verdict%offenderRank, comm, ierr)
-         verdict%requiredBytes = shareBytes(1)
-         verdict%availableBytes = shareBytes(2)
-         verdict%shortfallBytes = max(0_8, verdict%requiredBytes - verdict%availableBytes)
-      end if
-
-      if (splitSucceeded) then
-         call MPI_Comm_free(nodeComm, ierr)
-      end if
-#else
-      integer(kind=8) :: headroom
-
-      verdict = memory_verdict_t()
-      verdict%commSize = 1_4
-      if (status%availableKnown) then
-         headroom = status%availableBytes
-         if (status%limitKnown .and. status%processLimitBytes > 0_8) then
-            headroom = min(headroom, max(0_8, status%processLimitBytes - process_used_bytes(status)))
-         end if
-         verdict%checked = .true.
-         verdict%requiredBytes = pendingBytes
-         verdict%availableBytes = headroom
-         verdict%offenderRank = 0_4
-         verdict%offenderNode = system_host_name()
-         verdict%fits = pendingBytes <= headroom
-         verdict%shortfallBytes = max(0_8, pendingBytes - headroom)
-      end if
-#endif
+      verdict = from_c_verdict(cVerdict)
    end subroutine evaluate_memory_budget
 
-   integer(kind=8) function process_used_bytes(status) result(bytes)
-      type(system_memory_t), intent(in) :: status
-
-      if (status%virtualKnown) then
-         bytes = status%virtualBytes
-      else if (status%residentKnown) then
-         bytes = status%residentBytes
-      else
-         bytes = 0_8
-      end if
-   end function process_used_bytes
-
+   ! Estimates whether pendingBytes still fit, and stops the run if they do not.
    subroutine check_memory_budget(pendingBytes, context)
       integer(kind=8), intent(in) :: pendingBytes
       character(len=*), intent(in) :: context
@@ -270,82 +213,69 @@ contains
       call report_memory_verdict(verdict, context)
    end subroutine check_memory_budget
 
+   ! Logs the verdict on the reporting rank; a run that does not fit stops there.
    subroutine report_memory_verdict(verdict, context)
       type(memory_verdict_t), intent(in) :: verdict
       character(len=*), intent(in) :: context
 
-      character(len=BUFSIZE) :: message
-
-      if (.not. verdict%checked) then
-#ifdef CompileWithMPI
-         if (verdict%reportingRank == 0_4) then
-#endif
-            call log_msg(LOG_WARN, 'MEMORY', &
-                         'memory check skipped ('//trim(context)//'): available memory could not be determined')
-#ifdef CompileWithMPI
-         end if
-#endif
-         return
+      ! semba_report_memory_verdict has already written the FATAL message.
+      if (semba_report_memory_verdict(to_c_verdict(verdict), context, len(context, c_size_t)) /= 0) then
+         call abort_run()
       end if
-
-      if (verdict%fits) then
-#ifdef CompileWithMPI
-         if (verdict%reportingRank == 0_4) then
-#endif
-            message = 'memory check passed ('//trim(context)//'): required '// &
-                      format_memory_amount(verdict%requiredBytes)//', available '// &
-                      format_memory_amount(verdict%availableBytes)
-            call log_msg(LOG_INFO, 'MEMORY', trim(message))
-#ifdef CompileWithMPI
-         end if
-#endif
-         return
-      end if
-
-#ifdef CompileWithMPI
-      if (verdict%reportingRank /= 0_4) return
-#endif
-      message = format_memory_verdict_message(verdict, context)
-      call log_msg(LOG_FATAL, 'MEMORY', trim(message))
    end subroutine report_memory_verdict
 
    function format_memory_verdict_message(verdict, context) result(message)
       type(memory_verdict_t), intent(in) :: verdict
       character(len=*), intent(in) :: context
       character(len=BUFSIZE) :: message
-      character(len=16) :: rankText
-      character(len=64) :: suffix
 
-      if (verdict%commSize <= 1_4) then
-         message = 'Not enough memory to run the simulation.'//achar(10)// &
-                   '  Required:  '//trim(format_memory_amount(verdict%requiredBytes))//achar(10)// &
-                   '  Available:  '//trim(format_memory_amount(verdict%availableBytes))
-      else
-         write(rankText, '(i0)') verdict%offenderRank
-         suffix = trim(context)
-         if (len_trim(suffix) > 0) suffix = ' ['//trim(suffix)//']'
-         message = 'Not enough memory on rank '//trim(rankText)//' ('// &
-                   trim(verdict%offenderNode)//').'//trim(suffix)//achar(10)// &
-                   '  Required by process:  '//trim(format_memory_amount(verdict%requiredBytes))//achar(10)// &
-                   '  Available to process:  '//trim(format_memory_amount(verdict%availableBytes))
-      end if
+      call semba_format_memory_verdict_message(to_c_verdict(verdict), context, len(context, c_size_t), &
+                                               message, len(message, c_size_t))
    end function format_memory_verdict_message
 
    function format_memory_amount(bytes) result(text)
       integer(kind=8), intent(in) :: bytes
       character(len=:), allocatable :: text
       character(len=32) :: buffer
-      real(kind=8) :: value
 
-      value = real(bytes, 8)
-      if (abs(value) >= 1073741824.0_8) then
-         write(buffer, '(f12.1,1x,a)') value/1073741824.0_8, 'GB'
-      else if (abs(value) >= 1048576.0_8) then
-         write(buffer, '(f12.1,1x,a)') value/1048576.0_8, 'MB'
-      else
-         write(buffer, '(f12.1,1x,a)') value/1024.0_8, 'KB'
-      end if
-      text = trim(adjustl(buffer))
+      call semba_format_memory_amount(int(bytes, c_int64_t), buffer, len(buffer, c_size_t))
+      text = trim(buffer)
    end function format_memory_amount
+
+   function to_c_verdict(verdict) result(cVerdict)
+      type(memory_verdict_t), intent(in) :: verdict
+      type(memory_verdict_c_t) :: cVerdict
+      integer :: i
+
+      cVerdict%checked = merge(1_c_int32_t, 0_c_int32_t, verdict%checked)
+      cVerdict%fits = merge(1_c_int32_t, 0_c_int32_t, verdict%fits)
+      cVerdict%requiredBytes = int(verdict%requiredBytes, c_int64_t)
+      cVerdict%availableBytes = int(verdict%availableBytes, c_int64_t)
+      cVerdict%shortfallBytes = int(verdict%shortfallBytes, c_int64_t)
+      cVerdict%offenderRank = int(verdict%offenderRank, c_int32_t)
+      cVerdict%reportingRank = int(verdict%reportingRank, c_int32_t)
+      cVerdict%commSize = int(verdict%commSize, c_int32_t)
+      do i = 1, HOST_NAME_LENGTH
+         cVerdict%offenderNode(i) = verdict%offenderNode(i:i)
+      end do
+   end function to_c_verdict
+
+   function from_c_verdict(cVerdict) result(verdict)
+      type(memory_verdict_c_t), intent(in) :: cVerdict
+      type(memory_verdict_t) :: verdict
+      integer :: i
+
+      verdict%checked = cVerdict%checked /= 0
+      verdict%fits = cVerdict%fits /= 0
+      verdict%requiredBytes = int(cVerdict%requiredBytes, 8)
+      verdict%availableBytes = int(cVerdict%availableBytes, 8)
+      verdict%shortfallBytes = int(cVerdict%shortfallBytes, 8)
+      verdict%offenderRank = int(cVerdict%offenderRank, 4)
+      verdict%reportingRank = int(cVerdict%reportingRank, 4)
+      verdict%commSize = int(cVerdict%commSize, 4)
+      do i = 1, HOST_NAME_LENGTH
+         verdict%offenderNode(i:i) = cVerdict%offenderNode(i)
+      end do
+   end function from_c_verdict
 
 end module memoryBudget_m

@@ -4,12 +4,8 @@ add_library(fdtd-utils
   "directoryUtils.F90"
   "logUtils.F90"
   "systemMemory.F90"
-  "systemMemory.c"
 )
 target_link_libraries(fdtd-utils
  semba-types
  semba-cpp
 )
-if(WIN32)
-  target_link_libraries(fdtd-utils psapi)
-endif()
