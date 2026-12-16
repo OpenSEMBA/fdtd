@@ -18,6 +18,18 @@ and the helpers in `src_cpp/` that implement them.
 All of it is built into the `semba-cpp` library. Later phases add their
 C++ code to `src_cpp/<component>/` in the same library.
 
+## Components in C++
+
+| Component | C++ | Fortran interface |
+| --- | --- | --- |
+| Solver log, report and warnings files | `src_cpp/report` (`semba::report::Logger`) | `Report_m`, `logUtils_m` |
+| Filesystem operations | `src_cpp/utils/filesystem.cpp` (`std::filesystem`) | `directoryUtils_m` |
+| Operating-system memory probe | `src_cpp/utils/system_memory.cpp` | `systemMemory_m` |
+| Memory budget check | `src_cpp/memory` (`semba::memory`) | `memoryBudget_m` |
+
+C++ components call these directly; for example, a C++ warning is
+`semba::report::log(semba::report::Level::warn, "ORIGIN", message)`.
+
 ## Rules
 
 - **C ABI only.** C++ exposes `extern "C"` functions and Fortran calls them
