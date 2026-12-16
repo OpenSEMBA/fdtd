@@ -6,9 +6,7 @@ module directoryUtils_m
    implicit none
    private
 
-   public :: add_extension
    public :: create_folder
-   public :: remove_extension
    public :: folder_exists
    public :: join_path
    public :: get_last_component
@@ -16,7 +14,6 @@ module directoryUtils_m
    public :: file_exists
    public :: file_has_samples
    public :: delete_file
-   public :: list_files
    public :: create_file_with_path
    public :: atomic_replace_file
    public :: set_aside_previous_files
@@ -58,15 +55,6 @@ module directoryUtils_m
 
 contains
 
-   !------------------------------------------------------------
-   ! Add an extension to a filename
-   !------------------------------------------------------------
-   function add_extension(filename, ext) result(fullname)
-      character(len=*), intent(in) :: filename, ext
-      character(len=:), allocatable :: fullname
-
-      fullname = trim(filename)//trim(ext)
-   end function add_extension
 
    !------------------------------------------------------------
    ! Check if a folder exists
@@ -78,29 +66,6 @@ contains
       exists = semba_fs_is_directory(path, len_trim(path, c_size_t)) /= 0
    end function folder_exists
 
-   !------------------------------------------------------------
-   ! Remove the final extension from a filename
-   !------------------------------------------------------------
-   function remove_extension(filename) result(base)
-      character(len=*), intent(in) :: filename
-      character(len=BUFSIZE) :: base
-      integer :: last_dot, n, i
-
-      base = trim(filename)
-      n = len_trim(base)
-      last_dot = 0
-
-      do i = n, 1, -1
-         if (base(i:i) == '.') then
-            last_dot = i
-            exit
-         end if
-      end do
-
-      if (last_dot > 0) then
-         base = base(:last_dot - 1)
-      end if
-   end function remove_extension
 
    !------------------------------------------------------------
    ! Join two path components into one (simplified)
@@ -233,53 +198,6 @@ contains
 
    end subroutine delete_file
 
-   !------------------------------------------------------------
-   ! List files in a folder (simple)
-   !------------------------------------------------------------
-   subroutine list_files(path, files, nfiles, ios)
-      character(len=*), intent(in) :: path
-      character(len=BUFSIZE), dimension(:), intent(out) :: files
-      integer, intent(out) :: nfiles
-      integer, intent(out) :: ios
-
-      character(len=BUFSIZE) :: cmd
-      character(len=BUFSIZE) :: line
-      integer :: i
-      integer :: unit
-
-      nfiles = 0
-      ios = 0
-
-      if (.not. folder_exists(path)) then
-         ios = 1
-         return
-      end if
-
-#ifdef __WIN32__
-      cmd = 'dir /B "'//trim(path)//'"'
-#else
-      cmd = 'ls -1 "'//trim(path)//'"'
-#endif
-
-      open (newunit=unit, file=cmd, action='read', status='old', iostat=ios)
-
-      if (ios /= 0) return
-
-      do
-         read (unit, '(A)', iostat=ios) line
-         if (ios /= 0) exit
-         i = i + 1
-         if (i > size(files)) then
-            ios = 2
-            exit
-         end if
-         files(i) = adjustl(trim(line))
-      end do
-
-      nfiles = i
-      close (unit)
-
-   end subroutine list_files
 
    !------------------------------------------------------------
    ! Create a file, creating its folder if needed
