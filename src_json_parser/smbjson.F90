@@ -25,6 +25,7 @@ module smbjson_m
    implicit none
 
    integer, private, parameter :: MAX_LINE = BUFSIZE
+   real, private, parameter :: POSITION_TOLERANCE = 1.0e-4
    character(len=*), parameter :: TAG_MATERIAL = 'material'
    character(len=*), parameter :: TAG_LAYER = 'layer'
 
@@ -66,6 +67,7 @@ module smbjson_m
       procedure, private :: readVolumicProbes
       procedure, private :: readThinWires
       procedure, private :: validateWireFlavor
+      procedure, private :: wireEndHasContact
       procedure, private :: readThinSlots
       procedure, private :: readConformalRegions
       !
@@ -201,7 +203,7 @@ contains
       ! Thin elements: the wire flavor chooses which wire model is read.
       if (trim(res%general%wireFlavor) == J_GEN_WIRE_FLAVOR_MTLN) then
 #ifdef CompileWithMTLN
-         res%mtln = this%readMTLN()
+         res%mtlnInput = this%readMTLN()
 #else
          call log_msg(LOG_FATAL, 'SMBJSON', 'wireFlavor "mtln": binary compiled without MTLN')
 #endif
@@ -223,6 +225,7 @@ contains
       subroutine addCoordinates(mesh)
           type(mesh_t), intent(inout) :: mesh
           type(json_value), pointer :: jcs, jc
+          type(json_value_ptr_t), dimension(:), allocatable :: children
           integer :: id, i
           real, dimension(:), allocatable :: pos
           type(coordinate_t) :: c
@@ -233,8 +236,9 @@ contains
           if (found) then
              numberOfCoordinates = this%core%count(jcs)
              call res%allocateCoordinates(100*numberOfCoordinates)
+             children = getChildren(this%core, jcs)
              do i = 1, numberOfCoordinates
-                call this%core%get_child(jcs, i, jc)
+                jc => children(i)%p
                 id = this%getIntAt(jc, J_ID)
                 pos = this%getRealsAt(jc, J_COORDINATE_POS)
                 c%position = pos
@@ -247,6 +251,7 @@ contains
          type(mesh_t), intent(inout) :: mesh
          character(len=:), allocatable :: elementType
          type(json_value), pointer :: jes, je
+         type(json_value_ptr_t), dimension(:), allocatable :: children
          integer :: id, i
          type(node_t) :: node
          type(polyline_t) :: polyline
@@ -259,8 +264,9 @@ contains
          call res%allocateElements(100*numberOfElements)
 
          if (found) then
+            children = getChildren(this%core, jes)
             do i = 1, numberOfElements
-               call this%core%get_child(jes, i, je)
+               je => children(i)%p
                id = this%getIntAt(je, J_ID)
                elementType = this%getStrAt(je, J_TYPE)
                select case (elementType)
@@ -294,6 +300,7 @@ contains
          type(cell_interval_t), dimension(:), allocatable :: res
 
          type(json_value), pointer :: intervalsPlace, interval
+         type(json_value_ptr_t), dimension(:), allocatable :: children
          integer :: i, nIntervals
          real, dimension(:), allocatable :: cellStart, cellEnd
          logical :: containsInterval
@@ -305,8 +312,9 @@ contains
          end if
          nIntervals = this%core%count(intervalsPlace)
          allocate(res(nIntervals))
+         children = getChildren(this%core, intervalsPlace)
          do i = 1, nIntervals
-            call this%core%get_child(intervalsPlace, i, interval)
+            interval => children(i)%p
             cellStart = this%getRealsAt(interval, '(1)')
             cellEnd = this%getRealsAt(interval, '(2)')
             res(i)%startNode%cell = cellStart(1:3)
@@ -321,6 +329,7 @@ contains
          type(triangle_t), dimension(:), allocatable :: res
 
          type(json_value), pointer :: triangles, triangle_ptr
+         type(json_value_ptr_t), dimension(:), allocatable :: children
          integer, dimension(:), allocatable :: triangle
          integer :: i, j, nTriangles
          character(len=256) :: message
@@ -333,8 +342,9 @@ contains
          end if
          nTriangles = this%core%count(triangles)
          allocate(res(nTriangles))
+         children = getChildren(this%core, triangles)
          do i = 1, nTriangles
-            call this%core%get_child(triangles, i, triangle_ptr)
+            triangle_ptr => children(i)%p
             call this%core%get(triangle_ptr, triangle)
             if (.not. allocated(triangle)) then
                write(message, '(A,I0,A,I0,A)') 'Conformal element ', elementId, &
@@ -363,6 +373,7 @@ contains
          logical, intent(out) :: found
 
          type(json_value), pointer :: jcs, jc
+         type(json_value_ptr_t), dimension(:), allocatable :: children
          integer :: id, i, nCoordinates
          real, dimension(:), allocatable :: pos
          type(coordinate_t) :: c
@@ -379,8 +390,9 @@ contains
          end if
 
          call coordinates%allocate(100*nCoordinates)
+         children = getChildren(this%core, jcs)
          do i = 1, nCoordinates
-            call this%core%get_child(jcs, i, jc)
+            jc => children(i)%p
             id = this%getIntAt(jc, J_ID)
             if (coordinates%check(id) == 0) then
                write(message, '(A,I0,A,I0,A)') 'Conformal element ', elementId, &
@@ -463,6 +475,7 @@ contains
          type(triangle_t), dimension(:), allocatable, intent(inout) :: triangles
 
          type(json_value), pointer :: intervalsPlace, interval
+         type(json_value_ptr_t), dimension(:), allocatable :: children
          real, dimension(:), allocatable :: ini, fin
          real, dimension(3) :: delta
          integer :: i, j, k, nIntervals, nStructured, varying, normal, first, second
@@ -485,8 +498,9 @@ contains
             end do
          end do
          generatedId = minId - 1
+         children = getChildren(this%core, intervalsPlace)
          do i = 1, nIntervals
-            call this%core%get_child(intervalsPlace, i, interval)
+            interval => children(i)%p
             ini = this%getRealsAt(interval, '(1)')
             fin = this%getRealsAt(interval, '(2)')
             delta = fin(1:3) - ini(1:3)
@@ -910,6 +924,7 @@ contains
    contains
       subroutine validateConformalMaterialAssociations()
          type(json_value), pointer :: allAssociations, association
+         type(json_value_ptr_t), dimension(:), allocatable :: associations
          type(materialAssociation_t) :: materialAssociation
          type(json_value_ptr_t) :: element, material
          integer :: associationIndex, elementIndex
@@ -917,8 +932,9 @@ contains
 
          call this%core%get(this%root, J_MATERIAL_ASSOCIATIONS, allAssociations, found=associationsFound)
          if (.not. associationsFound) return
-         do associationIndex = 1, this%core%count(allAssociations)
-            call this%core%get_child(allAssociations, associationIndex, association)
+         associations = getChildren(this%core, allAssociations)
+         do associationIndex = 1, size(associations)
+            association => associations(associationIndex)%p
             materialAssociation = this%parseMaterialAssociation(association)
             material = this%matTable%getId(materialAssociation%materialId)
             do elementIndex = 1, size(materialAssociation%elementIds)
@@ -2517,6 +2533,256 @@ contains
       end subroutine
    end subroutine
 
+   logical function wireEndHasContact(this, elemId, isInitialEnd) result(res)
+      ! True when the end of the wire polyline elemId touches something a short termination can
+      ! connect to: another wire sharing its coordinate (or the same coordinate elsewhere in its own
+      ! polyline, a closed loop), a conducting material, or a PEC domain boundary.
+      ! Wires only connect through a shared coordinate id: both the Holland reader and the MTLN
+      ! networks number wire nodes by coordinate id, so wires that merely meet at the same position
+      ! are not connected. Holland only grounds wire ends on PEC or lossy media, so lossless
+      ! dielectrics and PMC do not count.
+      class(parser_t) :: this
+      integer, intent(in) :: elemId
+      logical, intent(in) :: isInitialEnd
+      type(polyline_t) :: polyline
+      real, dimension(3) :: position
+      integer :: endVertex
+
+      polyline = this%mesh%getPolyline(elemId)
+      if (isInitialEnd) then
+         endVertex = 1
+      else
+         endVertex = size(polyline%coordIds)
+      end if
+      position = positionOf(polyline%coordIds(endVertex))
+      res = sharesWireCoordinate(polyline%coordIds(endVertex)) .or. touchesConductor(position) .or. &
+            isOnPECBoundary(position)
+
+   contains
+
+      function positionOf(coordId) result(position)
+         integer, intent(in) :: coordId
+         real, dimension(3) :: position
+         type(coordinate_t) :: coordinate
+         coordinate = this%mesh%getCoordinate(coordId)
+         position = coordinate%position
+      end function
+
+      logical function sharesWireCoordinate(coordId)
+         integer, intent(in) :: coordId
+         type(materialAssociation_t), dimension(:), allocatable :: wireMAs
+         type(polyline_t) :: other
+         logical :: found
+         integer :: i, j, k
+
+         sharesWireCoordinate = .true.
+         do k = 1, size(polyline%coordIds)
+            if (k == endVertex) cycle
+            if (polyline%coordIds(k) == coordId) return
+         end do
+
+         wireMAs = [this%getMaterialAssociations([J_MAT_TYPE_UNSHIELDED_MULTIWIRE]), &
+                    this%getMaterialAssociations([J_MAT_TYPE_SHIELDED_MULTIWIRE]), &
+                    this%getMaterialAssociations([J_MAT_TYPE_WIRE])]
+         do i = 1, size(wireMAs)
+            do j = 1, size(wireMAs(i)%elementIds)
+               if (wireMAs(i)%elementIds(j) == elemId) cycle
+               other = this%mesh%getPolyline(wireMAs(i)%elementIds(j), found)
+               if (.not. found) cycle
+               if (any(other%coordIds == coordId)) return
+            end do
+         end do
+         sharesWireCoordinate = .false.
+      end function
+
+      logical function touchesConductor(point)
+         real, dimension(3), intent(in) :: point
+         type(json_value), pointer :: allMatAss, mAPtr
+         type(json_value_ptr_t), dimension(:), allocatable :: mAPtrs
+         type(json_value_ptr_t) :: mat
+         type(materialAssociation_t) :: mA
+         character(len=:), allocatable :: matType
+         logical :: found
+         integer :: i, j
+
+         touchesConductor = .false.
+         call this%core%get(this%root, J_MATERIAL_ASSOCIATIONS, allMatAss, found)
+         if (.not. found) return
+         mAPtrs = getChildren(this%core, allMatAss)
+         do i = 1, size(mAPtrs)
+            mAPtr => mAPtrs(i)%p
+            mA = this%parseMaterialAssociation(mAPtr)
+            mat = this%matTable%getId(mA%materialId)
+            matType = this%getStrAt(mat%p, J_TYPE)
+            select case (matType)
+            case (J_MAT_TYPE_WIRE, J_MAT_TYPE_UNSHIELDED_MULTIWIRE, J_MAT_TYPE_SHIELDED_MULTIWIRE, &
+                  J_MAT_TYPE_TERMINAL, J_MAT_TYPE_CONNECTOR, J_MAT_TYPE_PMC)
+               cycle
+            case (J_MAT_TYPE_ISOTROPIC)
+               if (abs(this%getRealAt(mat%p, J_MAT_ELECTRIC_CONDUCTIVITY, default=0.0_RKIND)) <= 0.0_RKIND) cycle
+            end select
+            do j = 1, size(mA%elementIds)
+               if (elementTouches(mA%elementIds(j), point)) then
+                  touchesConductor = .true.
+                  return
+               end if
+            end do
+         end do
+      end function
+
+      logical function elementTouches(id, point)
+         integer, intent(in) :: id
+         real, dimension(3), intent(in) :: point
+         type(node_t) :: node
+         type(polyline_t) :: other
+         type(cell_region_t) :: region
+         type(conformal_region_t) :: conformal
+         logical :: found
+         integer :: k
+
+         elementTouches = .true.
+         node = this%mesh%getNode(id, found)
+         if (found) then
+            do k = 1, size(node%coordIds)
+               if (samePoint(point, positionOf(node%coordIds(k)))) return
+            end do
+            elementTouches = .false.
+            return
+         end if
+
+         other = this%mesh%getPolyline(id, found)
+         if (found) then
+            elementTouches = polylineTouches(other, point)
+            return
+         end if
+
+         conformal = this%mesh%getConformalRegion(id, found)
+         if (found) then
+            do k = 1, size(conformal%triangles)
+               if (onTriangle(point, conformal%triangles(k))) return
+            end do
+         end if
+
+         region = this%mesh%getCellRegion(id, found)
+         if (found) then
+            do k = 1, size(region%intervals)
+               if (intervalContains(region%intervals(k), point)) return
+            end do
+         end if
+         elementTouches = .false.
+      end function
+
+      logical function isOnPECBoundary(point)
+         real, dimension(3), intent(in) :: point
+         type(Frontera_t) :: boundary
+         type(Desplazamiento_t) :: grid
+         integer, dimension(3) :: cells
+         integer :: axis
+
+         boundary = this%readBoundary()
+         grid = this%readGrid()
+         cells = [grid%mx2, grid%my2, grid%mz2]
+         isOnPECBoundary = .true.
+         do axis = 1, 3
+            if (abs(point(axis)) <= POSITION_TOLERANCE .and. &
+                boundary%boundaryType(2*axis - 1) == F_PEC) return
+            if (abs(point(axis) - cells(axis)) <= POSITION_TOLERANCE .and. &
+                boundary%boundaryType(2*axis) == F_PEC) return
+         end do
+         isOnPECBoundary = .false.
+      end function
+
+      logical function polylineTouches(line, point)
+         type(polyline_t), intent(in) :: line
+         real, dimension(3), intent(in) :: point
+         integer :: k
+         polylineTouches = .true.
+         if (size(line%coordIds) == 1) then
+            if (samePoint(point, positionOf(line%coordIds(1)))) return
+         end if
+         do k = 1, size(line%coordIds) - 1
+            if (onSegment(point, positionOf(line%coordIds(k)), &
+                          positionOf(line%coordIds(k + 1)))) return
+         end do
+         polylineTouches = .false.
+      end function
+
+   end function wireEndHasContact
+
+   logical function samePoint(a, b)
+      real, dimension(3), intent(in) :: a, b
+      samePoint = all(abs(a - b) <= POSITION_TOLERANCE)
+   end function
+
+   logical function onSegment(point, a, b)
+      ! True when point lies on the segment from a to b.
+      real, dimension(3), intent(in) :: point, a, b
+      real, dimension(3) :: d
+      real :: t, len2
+      d = b - a
+      len2 = dot_product(d, d)
+      if (len2 <= POSITION_TOLERANCE**2) then
+         onSegment = samePoint(point, a)
+         return
+      end if
+      t = dot_product(point - a, d) / len2
+      onSegment = t >= -POSITION_TOLERANCE .and. t <= 1.0 + POSITION_TOLERANCE .and. &
+                  samePoint(point, a + t*d)
+   end function
+
+   logical function onTriangle(point, triangle)
+      ! True when point lies on the triangle (on its plane and inside its edges).
+      real, dimension(3), intent(in) :: point
+      type(triangle_t), intent(in) :: triangle
+      real, dimension(3) :: a, b, c, normal
+      real :: area2
+      a = triangle%vertices(1)%position
+      b = triangle%vertices(2)%position
+      c = triangle%vertices(3)%position
+      normal = cross(b - a, c - a)
+      area2 = sqrt(dot_product(normal, normal))
+      onTriangle = .false.
+      if (area2 <= POSITION_TOLERANCE**2) return
+      if (abs(dot_product(point - a, normal)) / area2 > POSITION_TOLERANCE) return
+      onTriangle = dot_product(cross(b - a, point - a), normal) >= -POSITION_TOLERANCE*area2 .and. &
+                   dot_product(cross(c - b, point - b), normal) >= -POSITION_TOLERANCE*area2 .and. &
+                   dot_product(cross(a - c, point - c), normal) >= -POSITION_TOLERANCE*area2
+   contains
+      function cross(u, v) result(w)
+         real, dimension(3), intent(in) :: u, v
+         real, dimension(3) :: w
+         w = [u(2)*v(3) - u(3)*v(2), u(3)*v(1) - u(1)*v(3), u(1)*v(2) - u(2)*v(1)]
+      end function
+   end function
+
+   logical function intervalContains(interval, point)
+      ! True when the grid point lies in the closed box spanned by the cell interval.
+      type(cell_interval_t), intent(in) :: interval
+      real, dimension(3), intent(in) :: point
+      real, dimension(3) :: lo, hi
+      lo = min(interval%startNode%cell, interval%endNode%cell)
+      hi = max(interval%startNode%cell, interval%endNode%cell)
+      intervalContains = all(point >= lo - POSITION_TOLERANCE) .and. all(point <= hi + POSITION_TOLERANCE)
+   end function
+
+   function floatingShortMessage(cableName, conductor, isInitialEnd, position) result(res)
+      character(len=*), intent(in) :: cableName
+      integer, intent(in) :: conductor
+      logical, intent(in) :: isInitialEnd
+      real, dimension(3), intent(in) :: position
+      character(len=:), allocatable :: res
+      character(len=BUFSIZE) :: buffer
+      character(len=:), allocatable :: side
+      if (isInitialEnd) then
+         side = 'initial'
+      else
+         side = 'end'
+      end if
+      write(buffer, '(a,a,a,i0,a,a,a,3(g0.6,1x),a)') 'Wire terminal is short but touches no wire, conductor or PEC boundary: cable ', &
+         cableName, ', conductor ', conductor, ', ', side, ' end at (', position, '). Use an open termination or connect it.'
+      res = trim(buffer)
+   end function
+
    subroutine readThinWires(this, res, sonda)
       class(parser_t) :: this
       type(ThinWires_t), intent(out) :: res
@@ -2641,6 +2907,7 @@ contains
             type(polyline_t) :: polyline
             character (len=MAX_LINE) :: tagLabel
             type(generator_description_t), dimension(:), allocatable :: genDesc
+            type(coordinate_t) :: endCoordinate
 
             polyline = this%mesh%getPolyline(cable%elementIds(1))
             linels = this%mesh%polylineToLinels(polyline)
@@ -2682,6 +2949,21 @@ contains
             tagLabel = this%buildTagName(cable%materialId, cable%elementIds(1))
 
             genDesc = readGeneratorOnThinWire(linels, cable%elementIds)
+
+            ! Short and open map to the same Holland termination, so a short end with nothing
+            ! to short to must be rejected here, as in the MTLN path.
+            if (isShortTerminal(cable%initialTerminalId) .and. &
+                .not. this%wireEndHasContact(cable%elementIds(1), .true.)) then
+               endCoordinate = this%mesh%getCoordinate(polyline%coordIds(1))
+               call log_msg(LOG_FATAL, 'SMBJSON', floatingShortMessage(trim(tagLabel), 1, .true., &
+                  endCoordinate%position))
+            end if
+            if (isShortTerminal(cable%endTerminalId) .and. &
+                .not. this%wireEndHasContact(cable%elementIds(1), .false.)) then
+               endCoordinate = this%mesh%getCoordinate(polyline%coordIds(size(polyline%coordIds)))
+               call log_msg(LOG_FATAL, 'SMBJSON', floatingShortMessage(trim(tagLabel), 1, .false., &
+                  endCoordinate%position))
+            end if
 
             res%n_twc = size(linels)
             res%n_twc_max = size(linels)
@@ -2853,6 +3135,20 @@ contains
             call log_msg(LOG_ERROR, 'SMBJSON', "Error reading wire terminal. Holland wires only support open, short, and series terminations")
          end select
 
+      end function
+
+      logical function isShortTerminal(terminalId)
+         integer, intent(in) :: terminalId
+         type(json_value_ptr_t) :: terminal
+         type(json_value), pointer :: tms, tm
+         logical :: found
+         isShortTerminal = .false.
+         terminal = this%matTable%getId(terminalId)
+         call this%core%get(terminal%p, J_MAT_TERM_TERMINATIONS, tms, found)
+         if (.not. found) return
+         if (this%core%count(tms) /= 1) return
+         call this%core%get_child(tms, 1, tm)
+         isShortTerminal = this%getStrAt(tm, J_TYPE, default='') == J_MAT_TERM_TYPE_SHORT
       end function
 
       function strToTerminationType(label) result(res)
@@ -3246,6 +3542,7 @@ contains
       character(len=*), intent(in), optional :: elementLabels(:)
 
       type(json_value), pointer :: mAPtr
+      type(json_value_ptr_t), dimension(:), allocatable :: mAPtrs
       integer :: i, j, k, e
       integer :: nMaterials
       logical :: found
@@ -3254,10 +3551,11 @@ contains
          allocate(res(0))
          return
       end if
+      mAPtrs = getChildren(this%core, allMatAss)
 
       nMaterials = 0
-      do i = 1, this%core%count(allMatAss)
-         call this%core%get_child(allMatAss, i, mAPtr)
+      do i = 1, size(mAPtrs)
+         mAPtr => mAPtrs(i)%p
          do j = 1, size(materialTypes)
             if (isAssociatedWithMaterial(mAPtr, trim(materialTypes(j)))) then
                if (present(elementLabels)) then
@@ -3271,8 +3569,8 @@ contains
 
       allocate(res(nMaterials))
       j = 1
-      do i = 1, this%core%count(allMatAss)
-         call this%core%get_child(allMatAss, i, mAPtr)
+      do i = 1, size(mAPtrs)
+         mAPtr => mAPtrs(i)%p
          do k = 1, size(materialTypes)
             if (isAssociatedWithMaterial(mAPtr, trim(materialTypes(k)))) then
                if (present(elementLabels)) then
@@ -3405,12 +3703,13 @@ contains
 
 
 #ifdef CompileWithMTLN
+   ! Reads the MTLN description: cables, connectors, terminations, wire probes
+   ! and wire generators. Building the MTLN problem from it is done by
+   ! mtln_build_m.
    function readMTLN(this) result (mtln_res)
       class(parser_t) :: this
-      type(mtln_t) :: mtln_res
-      type(fhash_tbl_t) :: elemIdToPosition, elemIdToCable, connIdToConnector
+      type(mtln_input_t) :: mtln_res
       type(materialAssociation_t), dimension(:), allocatable :: cables
-      class(cable_t), pointer :: ptr, read_cable
       integer :: i
       cables = this%getMaterialAssociations([ &
                 J_MAT_TYPE_SHIELDED_MULTIWIRE//'  ',&
@@ -3419,123 +3718,78 @@ contains
       ! spaces are needed to make strings have same length.
       ! Why? Because of FORTRAN! It only accepts fixed length strings for arrays.
 
-      mtln_res%connectors => readConnectors()
-      call addConnIdToConnectorMap(connIdToConnector, mtln_res%connectors)
+      mtln_res%connectors = readConnectors()
       if (size(cables) == 0) then
-         mtln_res%time_step = 0
-         mtln_res%number_of_steps = 0
          allocate(mtln_res%cables(0))
          allocate(mtln_res%probes(0))
-         allocate(mtln_res%networks(0))
+         allocate(mtln_res%generators(0))
          return
       end if
-
-      block
-         type(materialAssociation_t), dimension(:), allocatable :: unshielded, shielded
-         unshielded = this%getMaterialAssociations([J_MAT_TYPE_UNSHIELDED_MULTIWIRE, J_MAT_TYPE_WIRE//'             '])
-         mtln_res%n_unsh = size(unshielded)
-         shielded = this%getMaterialAssociations([J_MAT_TYPE_SHIELDED_MULTIWIRE])
-         mtln_res%n_sh = size(shielded)
-      end block
-
 
       mtln_res%time_step = this%getRealAt(this%root, J_GENERAL//'.'//J_GEN_TIME_STEP, default=0.0_RKIND)
       mtln_res%number_of_steps = this%getRealAt(this%root, J_GENERAL//'.'//J_GEN_NUMBER_OF_STEPS)
 
       allocate (mtln_res%cables(size(cables)))
       do i = 1, size(cables)
-         read_cable => readMTLNCable(cables(i))
-         call stopOnRepeteadName(read_cable, mtln_res%cables, i - 1)
-         mtln_res%cables(i)%ptr => read_cable
-         call addElemIdToCableMap(elemIdToCable, cables(i)%elementIds, i)
-         call addElemIdToPositionMap(elemIdToPosition, cables(i)%elementIds)
-      end do
-      do i = 1, size(cables)
-         ptr => mtln_res%cables(i)%ptr
-         select type(ptr)
-         type is(shielded_multiwire_t)
-            ptr%parent_cable => assignParentCable(cables(i), mtln_res%cables)
-            ptr%conductor_in_parent = assignConductorInParent(cables(i))
-         end select
+         mtln_res%cables(i) = readMTLNCable(cables(i))
+         call stopOnRepeteadName(mtln_res%cables(i)%name, mtln_res%cables, i - 1)
       end do
 
-      mtln_res%wireGenerators = readWireGenerators()
-      call readMultiwireProbes(mtln_res%probes)
-      mtln_res%networks = buildNetworks()
+      mtln_res%generators = readWireGenerators()
+      mtln_res%probes = readMultiwireProbes()
+      call readConductorEnds()
 
    contains
 
-      function assignParentCable(cable, cables) result(res)
-         type(materialAssociation_t) :: cable
-         type(cable_abstract_t), dimension(:), allocatable :: cables
-         type(json_value_ptr_t) :: mat
-         integer :: parentId, elementIndex
-         class(cable_t), pointer :: res
-
-         mat = this%matTable%getId(cable%materialId)
-
-         select case (this%getStrAt(mat%p, J_TYPE))
-         case (J_MAT_TYPE_SHIELDED_MULTIWIRE)
-            parentId = cable%containedWithinElementId
-            if (parentId == -1) then
-               res => null()
-            else
-               res => getPointerToParentCable(cables, parentId)
-            end if
-         case (J_MAT_TYPE_UNSHIELDED_MULTIWIRE)
-            res => null()
-         case (J_MAT_TYPE_WIRE)
-            res => null()
-         case default
-            call log_msg(LOG_ERROR, 'SMBJSON', 'Material type not recognized')
-         end select
-      end function
-
-      function assignConductorInParent(cable) result(res)
-         type(materialAssociation_t) :: cable
-         type(json_value_ptr_t) :: mat
-         integer :: parentId
-         integer :: res
-
-         mat = this%matTable%getId(cable%materialId)
-
-         select case (this%getStrAt(mat%p, J_TYPE))
-         case (J_MAT_TYPE_SHIELDED_MULTIWIRE)
-            parentId = cable%containedWithinElementId
-            if (parentId == -1) then
-               res = 0
-            else
-               res = getParentPositionInMultiwire(parentId)
-            end if
-         case (J_MAT_TYPE_UNSHIELDED_MULTIWIRE)
-            res = 0
-         case (J_MAT_TYPE_WIRE)
-            res = 0
-         case default
-            call log_msg(LOG_ERROR, 'SMBJSON', 'Material type not recognized')
-         end select
-      end function
-
-      subroutine stopOnRepeteadName(cable, cables, n)
-         class(cable_t) :: cable
-         type(cable_abstract_t), dimension(:), allocatable :: cables
-         integer :: n, i
+      subroutine stopOnRepeteadName(name, cables, n)
+         character(len=*), intent(in) :: name
+         type(cable_input_t), dimension(:), intent(in) :: cables
+         integer, intent(in) :: n
+         integer :: i
          logical :: unique
          character(len=BUFSIZE) :: errorMsg
          unique = .true.
          do i = 1, n
-            if (cable%name == cables(i)%ptr%name) then
+            if (name == cables(i)%name) then
                unique = .false.
             end if
          end do
          if (.not. unique) then
-            write (errorMsg, *) "Cable name ", cable%name, " has already been used"
+            write (errorMsg, *) "Cable name ", name, " has already been used"
             call log_msg(LOG_ERROR, 'SMBJSON', errorMsg)
          end if
       end subroutine
 
+      ! Reads the terminations at both ends of every conductor. Cables are
+      ! visited by type, unshielded multiwires first, then shielded
+      ! multiwires and then wires.
+      subroutine readConductorEnds()
+         integer, parameter :: CABLE_TYPES_IN_NETWORK_ORDER(3) = &
+            [CABLE_TYPE_UNSHIELDED_MULTIWIRE, CABLE_TYPE_SHIELDED_MULTIWIRE, CABLE_TYPE_WIRE]
+         type(json_value), pointer :: terminations_ini, terminations_end
+         logical :: isShieldedCable
+         integer :: i, j, t, n
+
+         do t = 1, size(CABLE_TYPES_IN_NETWORK_ORDER)
+            do i = 1, size(cables)
+               if (mtln_res%cables(i)%cable_type /= CABLE_TYPES_IN_NETWORK_ORDER(t)) cycle
+               isShieldedCable = (mtln_res%cables(i)%cable_type == CABLE_TYPE_SHIELDED_MULTIWIRE)
+               terminations_ini => getTerminationsOnSide(cables(i)%initialTerminalId)
+               terminations_end => getTerminationsOnSide(cables(i)%endTerminalId)
+               n = size(cables(i)%elementIds)
+               allocate(mtln_res%cables(i)%initial_ends(n), mtln_res%cables(i)%final_ends(n))
+               do j = 1, n
+                  mtln_res%cables(i)%initial_ends(j) = readConductorEnd(terminations_ini, TERMINAL_NODE_SIDE_INI, &
+                     j, cables(i)%elementIds(j), isShieldedCable, mtln_res%cables(i)%name)
+                  mtln_res%cables(i)%final_ends(j) = readConductorEnd(terminations_end, TERMINAL_NODE_SIDE_END, &
+                     j, cables(i)%elementIds(j), isShieldedCable, mtln_res%cables(i)%name)
+               end do
+            end do
+         end do
+      end subroutine
+
       function readConnectors() result(res)
-         type(connector_t), dimension(:), pointer :: res
+         type(connector_t), dimension(:), allocatable :: res
          type(json_value), pointer :: mat, z, zs
          logical :: materialsFound
          type(json_value_ptr_t), dimension(:), allocatable :: connectors
@@ -3576,300 +3830,6 @@ contains
 
       end function
 
-      function findMaxElemId(cables) result(res)
-         type(json_value_ptr_t), dimension(:), intent(in) :: cables
-         integer :: i, m
-         integer, dimension(:), allocatable :: elemIds
-         integer :: res
-         res = 0
-
-         if (size(cables) /= 0) then
-            do i = 1, size(cables)
-               elemIds = getCableElemIds(cables(i)%p)
-               if (size(elemIds) == 0) return
-               m = maxval(elemIds,dim = 1)
-               if (m > res) then
-                  res = m
-               end if
-            end do
-         end if
-
-      end function
-
-      function buildNetworks() result(res)
-         type(terminal_network_t), dimension(:), allocatable :: res
-         type(aux_node_t), dimension(:), allocatable :: aux_nodes
-         integer :: i,j
-         integer, dimension(:), allocatable :: elemIds
-         type(json_value), pointer :: terminations_ini, terminations_end
-         type(coordinate_t), dimension(:), allocatable :: networks_coordinates
-         type(materialAssociation_t), dimension(:), allocatable :: cables
-         type(json_value_ptr_t) :: cableMat
-         character(len=:), allocatable :: cableType
-         logical :: isShieldedCable
-
-         allocate(aux_nodes(0))
-         allocate(networks_coordinates(0))
-         cables  = [this%getMaterialAssociations([J_MAT_TYPE_UNSHIELDED_MULTIWIRE]), &
-                    this%getMaterialAssociations([J_MAT_TYPE_SHIELDED_MULTIWIRE]) ,&
-                    this%getMaterialAssociations([J_MAT_TYPE_WIRE]) ]
-         do i = 1, size(cables)
-            elemIds = cables(i)%elementIds
-            cableMat = this%matTable%getId(cables(i)%materialId)
-            cableType = this%getStrAt(cableMat%p, J_TYPE)
-            isShieldedCable = (cableType == J_MAT_TYPE_SHIELDED_MULTIWIRE)
-            terminations_ini => getTerminationsOnSide(cables(i)%initialTerminalId)
-            terminations_end => getTerminationsOnSide(cables(i)%endTerminalId)
-            do j = 1, size(elemIds)
-               aux_nodes = [aux_nodes, buildNode(terminations_ini, TERMINAL_NODE_SIDE_INI, j, elemIds(j), isShieldedCable)]
-               aux_nodes = [aux_nodes, buildNode(terminations_end, TERMINAL_NODE_SIDE_END, j, elemIds(j), isShieldedCable)]
-               call updateListOfNetworksCoordinates(networks_coordinates, elemIds(j))
-            end do
-
-         end do
-         allocate(res(size(networks_coordinates)))
-
-
-         do i = 1, size(networks_coordinates)
-            res(i) = buildNetwork(networks_coordinates(i), aux_nodes, i)
-         end do
-
-      end function
-
-      function buildListOfCoordinates(elemIds) result(res)
-         integer, dimension(:), intent(in) :: elemIds
-         integer :: i
-         type(coordinate_t), dimension(:), allocatable :: res
-         allocate(res(0))
-         do i = 1, size(elemIds)
-            call updateListOfNetworksCoordinates(res, elemIds(i))
-         end do
-      end function
-
-      function buildNetwork(network_coordinate, aux_nodes, network_index) result(res)
-         type(coordinate_t) :: network_coordinate
-         type(aux_node_t), dimension(:), intent(in) :: aux_nodes
-         integer, intent(in) :: network_index
-         type(network_circuit_t), dimension(:), allocatable :: network_circuits
-
-         type(aux_node_t), dimension(:), allocatable :: network_nodes
-         integer, dimension(:), allocatable :: node_ids
-         integer :: i, j
-         type(terminal_network_t) :: res
-         type(node_t) :: node
-
-         network_nodes = filterNetworkNodesByCoordinate(aux_nodes, network_coordinate)
-         node_ids = buildListOfNodeIds(network_nodes)
-
-         network_circuits = buildNetworkCircuits(network_nodes, node_ids, network_index)
-
-         do i = 1, size(node_ids)
-            call res%add_connection(buildConnection(node_ids(i), network_nodes, network_circuits))
-         end do
-
-
-      end function
-
-      function buildNetworkCircuits(nodes, node_ids, network_index) result(res)
-         type(aux_node_t), dimension(:), intent(in) :: nodes
-         integer, dimension(:), intent(in) :: node_ids
-         integer, intent(in) :: network_index
-         type(aux_node_t), dimension(:), allocatable :: subckt_filtered_nodes, id_filtered_nodes
-         type(network_circuit_t), dimension(:), allocatable :: res
-         character(20) :: elementIndex
-         character(BUFSIZE) :: circuit_name
-         integer :: i, j, n
-         n = 0
-         subckt_filtered_nodes = filterNetworkNodesByNetworkCircuit(nodes)
-         do i = 1, size(node_ids)
-            id_filtered_nodes = filterNetworkNodesById(subckt_filtered_nodes, node_ids(i))
-            if (size(id_filtered_nodes) /= 0) n = n + 1
-         end do
-         write(elementIndex, '(I0)') network_index
-
-         allocate(res(n))
-         n = 1
-         do i = 1, size(node_ids)
-            id_filtered_nodes = filterNetworkNodesById(subckt_filtered_nodes, node_ids(i))
-            if (size(id_filtered_nodes) /= 0) then
-               res(n)%nodeId = id_filtered_nodes(1)%cId
-               res(n)%model_name = trim(id_filtered_nodes(1)%node%termination%model%name)
-               res(n)%model_file = trim(id_filtered_nodes(1)%node%termination%model%file)
-               res(n)%circuit_name =  'subckt_' // trim(res(n)%model_file)//'_'// trim(adjustl(elementIndex))
-               res(n)%number_of_nodes = readNumberOfNodes(res(n)%model_file,res(n)%model_name)
-               if (res(n)%number_of_nodes == 0) call log_msg(LOG_ERROR, 'SMBJSON', 'Problem in network model. No ports detected')
-               n = n + 1
-            end if
-         end do
-      end function
-
-      function readNumberOfNodes(model_file, model_name) result(res)
-         character(len=*), intent(in) :: model_file
-         character(len=*), intent(in) :: model_name
-         integer :: res
-
-         character(len=BUFSIZE) :: line
-         character(len=:), allocatable :: line_trim
-         character(len=BUFSIZE), allocatable, dimension(:) :: words
-         integer :: io
-         res = 0
-         open(unit=1, file = model_file, status='old', action='read', iostat=io)
-         if (io /= 0) return
-         do
-            read(1, '(A)', iostat=io) line
-            if (io /= 0) exit
-            line_trim = adjustl(line)
-            if (len_trim(line_trim) == 0) cycle
-            if (line_trim(1:1) == '*') cycle
-            call splitLineIntoWords(line_trim, words)
-            if (size(words) >= 2) then
-               if (to_upper(words(1)) == '.SUBCKT' .and. &
-                   trim(words(2)) == trim(model_name)) then
-                     res = size(words) -2
-                     exit
-               end if
-            end if
-         end do
-         close(1)
-      end function
-
-      function buildListOfNodeIds(network_nodes) result(res)
-         type(aux_node_t), dimension(:), intent(in) :: network_nodes
-         integer, dimension(:), allocatable :: res
-         integer :: i
-         allocate(res(0))
-         do i = 1, size(network_nodes)
-            if (findloc(res, network_nodes(i)%cId, 1) == 0) res = [res, network_nodes(i)%cId]
-         end do
-      end function
-
-      function filterNetworkNodesByCoordinate(aux_nodes, network_coordinate) result(res)
-         type(aux_node_t), dimension(:), intent(in) :: aux_nodes
-         type(coordinate_t), intent(in) :: network_coordinate
-         type(aux_node_t), dimension(:), allocatable :: res
-         integer :: i, n
-         n = 0
-         do i = 1, size(aux_nodes)
-            if (aux_nodes(i)%relPos == network_coordinate) then
-               n = n + 1
-            end if
-         end do
-         allocate(res(n))
-         n = 1
-         do i = 1, size(aux_nodes)
-            if (aux_nodes(i)%relPos == network_coordinate) then
-               res(n) = aux_nodes(i)
-               n = n + 1
-            end if
-         end do
-      end function
-
-      function filterNetworkNodesById(aux_nodes, cId) result(res)
-         type(aux_node_t), dimension(:), intent(in) :: aux_nodes
-         integer, intent(in) :: cId
-         type(aux_node_t), dimension(:), allocatable :: res
-         integer :: i, n
-         n = 0
-         do i = 1, size(aux_nodes)
-            if (aux_nodes(i)%cId == cId) then
-               n = n + 1
-            end if
-         end do
-         allocate(res(n))
-         n = 1
-         do i = 1, size(aux_nodes)
-            if (aux_nodes(i)%cId == cId) then
-               res = aux_nodes(i)
-               n = n + 1
-            end if
-         end do
-      end function
-
-      function filterNetworkNodesByNetworkCircuit(aux_nodes) result(res)
-         type(aux_node_t), dimension(:), intent(in) :: aux_nodes
-         type(aux_node_t), dimension(:), allocatable :: res
-         integer :: i, n
-         n = 0
-         do i = 1, size(aux_nodes)
-            if (aux_nodes(i)%node%termination%termination_type == TERMINATION_NETWORK) then
-               n = n + 1
-            end if
-         end do
-         allocate(res(n))
-         n = 1
-         do i = 1, size(aux_nodes)
-            if (aux_nodes(i)%node%termination%termination_type == TERMINATION_NETWORK) then
-               res = aux_nodes(i)
-               n = n + 1
-            end if
-         end do
-      end function
-
-
-
-      function buildConnection(node_id, network_nodes, network_circuits) result (res)
-         integer, intent(in) :: node_id
-         type(aux_node_t), dimension(:), intent(in) :: network_nodes
-         type(network_circuit_t), dimension(:), intent(in) :: network_circuits
-         type(terminal_connection_t) :: res
-         integer :: i
-         do i = 1, size(network_nodes)
-            if (network_nodes(i)%cId == node_id) then
-               call res%add_node(network_nodes(i)%node)
-            end if
-         end do
-         do i = 1, size(network_circuits)
-            if (network_circuits(i)%nodeId == node_id) then
-               res%network_circuit = network_circuits(i)
-            end if
-         end do
-      end function
-
-      subroutine updateListOfConnectionIds(ids, id)
-         integer, dimension(:), intent(inout) :: ids
-         integer, intent(in) :: id
-         if (findloc(ids, id, 1) == 0) ids = [ids, id]
-      end subroutine
-
-      subroutine updateListOfNetworksCoordinates(coordinates, conductor_index)
-         type(coordinate_t), dimension(:), allocatable,  intent(inout) :: coordinates
-         integer, intent(in) :: conductor_index
-         type(polyline_t) ::polyline
-         integer :: i
-         logical :: found_ini, found_end
-         type(coordinate_t) :: coord_ini, coord_end
-         integer :: ub
-
-         found_ini = .false.
-         found_end = .false.
-         polyline = this%mesh%getPolyline(conductor_index)
-         coord_ini = this%mesh%getCoordinate(polyline%coordIds(1))
-
-         ub = ubound(polyline%coordIds,1)
-         coord_end = this%mesh%getCoordinate(polyline%coordIds(ub))
-
-         if (size(coordinates) /= 0) then
-            do i = 1, size(coordinates)
-               if (coordinates(i) == coord_ini) then
-                  found_ini = .true.
-               end if
-               if (coordinates(i) == coord_end) then
-                  found_end = .true.
-               end if
-            end do
-         end if
-
-         if (.not. found_ini) then
-            coordinates = [coordinates, coord_ini]
-         end if
-
-         if (.not. found_end) then
-            coordinates = [coordinates, coord_end]
-         end if
-
-
-      end subroutine
-
       function getTerminationsOnSide(terminationId) result(res)
          integer, intent(in) :: terminationId
          type(json_value_ptr_t) :: terminal
@@ -3892,221 +3852,42 @@ contains
 
 
 
-      function buildNode(termination_list, label, elementIndex, id, isShieldedCable) result(res)
+      ! Reads the termination of one end of one conductor of a cable.
+      function readConductorEnd(termination_list, label, elementIndex, id, isShieldedCable, cableName) result(res)
          type(json_value), pointer :: termination_list, termination
          integer, intent(in) :: label
          integer, intent(in) :: elementIndex, id
          logical, intent(in) :: isShieldedCable
+         character(len=*), intent(in) :: cableName
          type(polyline_t) :: polyline
-         type(aux_node_t) :: res
-         integer :: cable_index
-         integer :: stat
-         character(len=BUFSIZE) :: warningMsg
+         type(conductor_end_input_t) :: res
+         type(coordinate_t) :: relPos
          call this%core%get_child(termination_list, elementIndex, termination)
          
-         res%node%termination%termination_type = readTerminationType(termination)
-         res%node%termination%capacitance = readTerminationRLC(termination,J_MAT_TERM_CAPACITANCE, default = 1e22_RKIND)
-         res%node%termination%resistance = readTerminationRLC(termination, J_MAT_TERM_RESISTANCE, default = 0.0_RKIND)
-         res%node%termination%inductance = readTerminationRLC(termination, J_MAT_TERM_INDUCTANCE, default=0.0_RKIND)
-         res%node%termination%source = readGeneratorOnTermination(id,label)
-         res%node%termination%model = readTerminationModel(termination)
-         res%node%termination%networkCircuitNode = readTerminationnetworkCircuitNode(termination, default = -1)
-
-         res%node%side = label
-         res%node%conductor_in_cable = elementIndex
-
-         call elemIdToCable%get(key(id), value=cable_index, stat=stat)
-         if (stat == 0) then
-         res%node%belongs_to_cable => mtln_res%cables(cable_index)%ptr
+         res%termination%termination_type = readTerminationType(termination)
+         res%termination%capacitance = readTerminationRLC(termination,J_MAT_TERM_CAPACITANCE, default = 1e22_RKIND)
+         res%termination%resistance = readTerminationRLC(termination, J_MAT_TERM_RESISTANCE, default = 0.0_RKIND)
+         res%termination%inductance = readTerminationRLC(termination, J_MAT_TERM_INDUCTANCE, default=0.0_RKIND)
+         res%termination%source = readGeneratorOnTermination(id,label)
+         res%termination%model = readTerminationModel(termination)
+         res%termination%networkCircuitNode = readTerminationnetworkCircuitNode(termination, default = -1)
 
          polyline = this%mesh%getPolyline(id)
-            if (label == TERMINAL_NODE_SIDE_INI) then
-               res%cId = polyline%coordIds(1)
-               res%relPos = this%mesh%getCoordinate(polyline%coordIds(1))
-            else if (label == TERMINAL_NODE_SIDE_END) then
-               res%cId = polyline%coordIds(ubound(polyline%coordIds,1))
-               res%relPos = this%mesh%getCoordinate(polyline%coordIds(ubound(polyline%coordIds,1)))
-            end if
+         if (label == TERMINAL_NODE_SIDE_INI) then
+            res%coordinate_id = polyline%coordIds(1)
+         else if (label == TERMINAL_NODE_SIDE_END) then
+            res%coordinate_id = polyline%coordIds(ubound(polyline%coordIds,1))
+         end if
+         relPos = this%mesh%getCoordinate(res%coordinate_id)
+         res%position = relPos%position
 
-            if (res%node%termination%termination_type == TERMINATION_SHORT .and. .not. isShieldedCable) then
-               if (.not. terminalTouchesAnyEntity(res%cId, res%relPos, id)) then
-                  res%node%termination%termination_type = TERMINATION_OPEN
-                  write(warningMsg, '(A)') 'MTLN terminal on cable '//trim(res%node%belongs_to_cable%name)// &
-                        ' (conductor '//trim(intToStr(elementIndex))//', side '//trim(sideToStr(label))//') is short but not touching any wire or non-vacuum material. Treating as open.'
-                  call log_msg(LOG_WARN, 'SMBJSON', trim(warningMsg))
-               end if
+         ! A short on a shielded cable goes to its shield, which always exists.
+         if (res%termination%termination_type == TERMINATION_SHORT .and. .not. isShieldedCable) then
+            if (.not. this%wireEndHasContact(id, label == TERMINAL_NODE_SIDE_INI)) then
+               call log_msg(LOG_FATAL, 'SMBJSON', floatingShortMessage(trim(cableName), &
+                  elementIndex, label == TERMINAL_NODE_SIDE_INI, relPos%position))
             end if
          end if
-      end function
-
-      logical function terminalTouchesAnyEntity(cId, relPos, ownElemId)
-         integer, intent(in) :: cId, ownElemId
-         type(coordinate_t), intent(in) :: relPos
-         terminalTouchesAnyEntity = touchesOtherWire(cId, ownElemId) .or. touchesNonVacuumMaterial(cId, relPos)
-      end function
-
-      logical function touchesOtherWire(cId, ownElemId)
-         integer, intent(in) :: cId, ownElemId
-         type(materialAssociation_t), dimension(:), allocatable :: wireMAs
-         type(polyline_t) :: pl
-         logical :: found
-         integer :: i, j
-
-         wireMAs = [this%getMaterialAssociations([J_MAT_TYPE_UNSHIELDED_MULTIWIRE]), &
-                    this%getMaterialAssociations([J_MAT_TYPE_SHIELDED_MULTIWIRE]), &
-                    this%getMaterialAssociations([J_MAT_TYPE_WIRE])]
-
-         do i = 1, size(wireMAs)
-            do j = 1, size(wireMAs(i)%elementIds)
-               if (wireMAs(i)%elementIds(j) == ownElemId) cycle
-               pl = this%mesh%getPolyline(wireMAs(i)%elementIds(j), found)
-               if (found) then
-                  if (any(pl%coordIds == cId)) then
-                     touchesOtherWire = .true.
-                     return
-                  end if
-               end if
-            end do
-         end do
-         touchesOtherWire = .false.
-      end function
-
-      logical function touchesNonVacuumMaterial(cId, relPos)
-         integer, intent(in) :: cId
-         type(coordinate_t), intent(in) :: relPos
-         type(json_value), pointer :: allMatAss, mAPtr
-         type(json_value_ptr_t) :: mat
-         type(materialAssociation_t) :: mA
-         character(len=:), allocatable :: matType
-         logical :: found
-         integer :: i, j, ix, iy, iz
-
-         ix = nint(relPos%position(1))
-         iy = nint(relPos%position(2))
-         iz = nint(relPos%position(3))
-
-         call this%core%get(this%root, J_MATERIAL_ASSOCIATIONS, allMatAss, found)
-         if (.not. found) then
-            touchesNonVacuumMaterial = .false.
-            return
-         end if
-
-         do i = 1, this%core%count(allMatAss)
-            call this%core%get_child(allMatAss, i, mAPtr)
-            mA = this%parseMaterialAssociation(mAPtr)
-            mat = this%matTable%getId(mA%materialId)
-            matType = this%getStrAt(mat%p, J_TYPE)
-
-            if (matType == J_MAT_TYPE_WIRE .or. &
-                matType == J_MAT_TYPE_UNSHIELDED_MULTIWIRE .or. &
-                matType == J_MAT_TYPE_SHIELDED_MULTIWIRE .or. &
-                matType == J_MAT_TYPE_TERMINAL .or. &
-                matType == J_MAT_TYPE_CONNECTOR) cycle
-
-            if (matType == J_MAT_TYPE_ISOTROPIC) then
-               if (isVacuumIsotropic(mat%p)) cycle
-            end if
-
-            do j = 1, size(mA%elementIds)
-               if (elementTouchesCoordinate(mA%elementIds(j), cId, ix, iy, iz)) then
-                  touchesNonVacuumMaterial = .true.
-                  return
-               end if
-            end do
-         end do
-
-         touchesNonVacuumMaterial = .false.
-      end function
-
-      logical function elementTouchesCoordinate(elemId, cId, ix, iy, iz)
-         integer, intent(in) :: elemId, cId, ix, iy, iz
-         type(node_t) :: node
-         type(polyline_t) :: pl
-         type(cell_region_t) :: cr
-         logical :: found
-         integer :: k
-
-         node = this%mesh%getNode(elemId, found)
-         if (found) then
-            elementTouchesCoordinate = any(node%coordIds == cId)
-            return
-         end if
-
-         pl = this%mesh%getPolyline(elemId, found)
-         if (found) then
-            elementTouchesCoordinate = any(pl%coordIds == cId)
-            return
-         end if
-
-         cr = this%mesh%getCellRegion(elemId, found)
-         if (found) then
-            do k = 1, size(cr%intervals)
-               if (intervalContainsNode(cr%intervals(k), ix, iy, iz)) then
-                  elementTouchesCoordinate = .true.
-                  return
-               end if
-            end do
-         end if
-
-         elementTouchesCoordinate = .false.
-      end function
-
-      logical function intervalContainsNode(interval, ix, iy, iz)
-         type(cell_interval_t), intent(in) :: interval
-         integer, intent(in) :: ix, iy, iz
-         integer :: ax, bx, ay, by, az, bz
-
-         ax = min(interval%startNode%cell(1), interval%endNode%cell(1))
-         bx = max(interval%startNode%cell(1), interval%endNode%cell(1))
-         ay = min(interval%startNode%cell(2), interval%endNode%cell(2))
-         by = max(interval%startNode%cell(2), interval%endNode%cell(2))
-         az = min(interval%startNode%cell(3), interval%endNode%cell(3))
-         bz = max(interval%startNode%cell(3), interval%endNode%cell(3))
-
-         intervalContainsNode = (ix >= ax .and. ix <= bx .and. &
-                                 iy >= ay .and. iy <= by .and. &
-                                 iz >= az .and. iz <= bz)
-      end function
-
-      logical function isVacuumIsotropic(matPtr)
-         type(json_value), pointer, intent(in) :: matPtr
-         real(kind=RKIND) :: relEps, relMu, sigmaE, sigmaM
-         real(kind=RKIND) :: absEps, absMu
-         real(kind=RKIND), parameter :: TOL = 1.0e-12_RKIND
-
-         relEps = this%getRealAt(matPtr, J_MAT_REL_PERMITTIVITY, default = 1.0_RKIND)
-         relMu = this%getRealAt(matPtr, J_MAT_REL_PERMEABILITY, default = 1.0_RKIND)
-         sigmaE = this%getRealAt(matPtr, J_MAT_ELECTRIC_CONDUCTIVITY, default = 0.0_RKIND)
-         sigmaM = this%getRealAt(matPtr, J_MAT_MAGNETIC_CONDUCTIVITY, default = 0.0_RKIND)
-
-         absEps = this%getRealAt(matPtr, J_MAT_ABS_PERMITTIVITY, default = relEps*EPSILON_VACUUM)
-         absMu = this%getRealAt(matPtr, J_MAT_ABS_PERMEABILITY, default = relMu*MU_VACUUM)
-
-         isVacuumIsotropic = abs(relEps - 1.0_RKIND) <= tol .and. &
-                             abs(relMu - 1.0_RKIND) <= tol .and. &
-                             abs(absEps - EPSILON_VACUUM) <= max(tol, tol*EPSILON_VACUUM) .and. &
-                             abs(absMu - MU_VACUUM) <= max(tol, tol*MU_VACUUM) .and. &
-                             abs(sigmaE) <= tol .and. abs(sigmaM) <= tol
-      end function
-
-      function sideToStr(side) result(res)
-         integer, intent(in) :: side
-         character(len=:), allocatable :: res
-         if (side == TERMINAL_NODE_SIDE_INI) then
-            res = 'initial'
-         else if (side == TERMINAL_NODE_SIDE_END) then
-            res = 'end'
-         else
-            res = 'undefined'
-         end if
-      end function
-
-      function intToStr(v) result(res)
-         integer, intent(in) :: v
-         character(len=:), allocatable :: res
-         character(len=20) :: tmp
-         write(tmp, '(I0)') v
-         res = trim(tmp)
       end function
 
       function readGeneratorOnTermination(id, label) result(res)
@@ -4172,7 +3953,6 @@ contains
                      res%resistance = this%getRealAt(genSrcs(i)%p, J_SRC_RESISTANCE_GEN, default = 1.0e22_rkind)
                   end if
                   res%path_to_excitation = trim(this%getStrAt(genSrcs(i)%p, J_SRC_MAGNITUDE_FILE))
-                  res%sim_final_time = mtln_res%time_step*mtln_res%number_of_steps
                   return
                end if
 
@@ -4285,7 +4065,7 @@ contains
       end function
 
       function readWireGenerators() result(res)
-         type(parsed_generator_t), dimension(:), allocatable :: res
+         type(wire_generator_input_t), dimension(:), allocatable :: res
          type(json_value), pointer :: sources
          type(json_value_ptr_t), dimension(:), allocatable :: gens
          logical :: found
@@ -4293,7 +4073,7 @@ contains
          type(linel_t), dimension(:), allocatable :: linels
          type(polyline_t) :: pl
          type(coordinate_t) :: coord
-         integer :: idAndPos(2), elementIndex
+         integer :: idAndPos(2)
 
          call this%core%get(this%root, J_sources, sources, found)
          if (.not. found) then
@@ -4327,16 +4107,14 @@ contains
                   call log_msg(LOG_ERROR, 'SMBJSON', 'Field block of source of type generator must be current or voltage')
                end select
                res(n)%path_to_excitation = this%getStrAt(gens(i)%p, J_SRC_MAGNITUDE_FILE)
-               res(n)%sim_final_time = mtln_res%time_step*mtln_res%number_of_steps
                idAndPos = getPolylineElemIdAndConductorOfGenerator(gens(i)%p)
-               call elemIdToCable%get(key(idAndPos(1)), value=elementIndex)
                coord = GetCoordinateFromElemIdNode(gens(i)%p)
                pl = this%mesh%getPolyline(idAndPos(1))
                linels = this%mesh%polylineToLinels(pl)
 
+               res(n)%element_id = idAndPos(1)
                res(n)%conductor = idAndPos(2)
-               res(n)%elementIndex = findIndexInLinels(coord, linels)
-               res(n)%attached_to_cable => mtln_res%cables(elementIndex)%ptr
+               res(n)%segment_index = findIndexInLinels(coord, linels)
 
                n = n + 1
             end if
@@ -4393,17 +4171,16 @@ contains
 
       end function
 
-      subroutine readMultiwireProbes(res)
-         type(probe_t), dimension(:), allocatable, intent(out) :: res
+      function readMultiwireProbes() result(res)
+         type(wire_probe_input_t), dimension(:), allocatable :: res
          type(json_value_ptr_t), dimension(:), allocatable :: wire_probes
          type(json_value), pointer :: probes
-         integer :: i, j, elementIndex, n
+         integer :: i, j, n
          integer, dimension(:), allocatable :: ids
          type(coordinate_t) :: probe_node_coord
          type(linel_t), dimension(:), allocatable :: linels
          type(polyline_t) :: pl
-         class(cable_t), pointer :: cable_ptr, aux_ptr
-         logical :: parent_cable_found = .false., found
+         logical :: found
 
          call this%core%get(this%root, J_PROBES, probes, found)
          if (.not. found) then
@@ -4423,43 +4200,21 @@ contains
 
                do j = 1, size(ids)
                   n = n + 1
-                  res(n)%probe_name = readProbeName(wire_probes(i)%p)
+                  res(n)%name = readProbeName(wire_probes(i)%p)
                   res(n)%probe_type = readProbeType(wire_probes(i)%p)
-                  res(n)%probe_position = probe_node_coord%position
-                  
-                  call elemIdToCable%get(key(ids(j)), value=elementIndex)
+                  res(n)%position = probe_node_coord%position
+                  res(n)%element_id = ids(j)
+
                   pl = this%mesh%getPolyline(ids(j))
                   linels = this%mesh%polylineToLinels(pl)
-                  res(n)%elementIndex = findIndexInLinels(probe_node_coord, linels)
-
-                  cable_ptr => mtln_res%cables(elementIndex)%ptr
-                  ! Inside select type, cable_ptr is shielded_multiwire_t but parent_cable is cable_t
-                  ! Outside, cable_t does not have the parent_cable member
-                  ! aux_ptr is used insted of cable_ptr => cable_ptr%parent_cable
-                  parent_cable_found = .false.
-                  do while (.not. parent_cable_found)
-                     select type(cable_ptr)
-                     type is(shielded_multiwire_t)
-                        if (associated(cable_ptr%parent_cable)) then
-                           aux_ptr => cable_ptr%parent_cable
-                        else
-                           parent_cable_found = .true.
-                        end if
-                     type is(unshielded_multiwire_t)
-                        parent_cable_found = .true.
-                     end select
-                     if (.not. parent_cable_found) then
-                        cable_ptr => aux_ptr
-                     end if
-                  end do
-                  res(n)%attached_to_cable => cable_ptr
+                  res(n)%segment_index = findIndexInLinels(probe_node_coord, linels)
                end do
             else
                call log_msg(LOG_ERROR, 'SMBJSON', 'Wire probe "'//readProbeName(wire_probes(i)%p)// &
                   '" must reference a node whose coordinateId belongs to a wire polyline')
             end if
          end do
-      end subroutine
+      end function
 
       function GetCoordinateFromElemIdNode(object) result (res)
          type(json_value), pointer, intent(in) :: object
@@ -4671,165 +4426,50 @@ contains
          end if
       end function
 
-      function getPointerToParentCable(cables, id) result(res)
-         ! type(cable_t), dimension(:), pointer :: cables
-         type(cable_abstract_t), dimension(:), allocatable :: cables
-         integer, intent(in) :: id
-         integer :: mStat
-         integer :: elementIndex
-         class(cable_t), pointer :: res
-
-
-         call elemIdToCable%check_key(key(id), mStat)
-         if (mStat /= 0) then
-            res => null()
-         else
-            call elemIdToCable%get(key(id), value=elementIndex)
-            res => cables(elementIndex)%ptr
-         end if
-      end function
-
-      function findConnectorWithId(conn_Id) result(res)
-         integer, intent(in) :: conn_id
-         integer :: conn_index
-         type(connector_t), pointer :: res
-         if (conn_id /= -1) then
-            call connIdToConnector%get(key(conn_id), conn_index)
-            res => mtln_res%connectors(conn_index)
-         else
-            res => null()
-         end if
-      end function
-
-      function getParentPositionInMultiwire(id) result(res)
-         integer, intent(in) :: id
-         integer :: mStat
-         integer :: res
-
-         call elemIdToPosition%check_key(key(id), mStat)
-         if (mStat /= 0) then
-            return
-         end if
-         call elemIdToPosition%get(key(id), value=res)
-      end function
-
-      subroutine addConnIdToConnectorMap(map, conn)
-         type(fhash_tbl_t), intent(inout) :: map
-         type(connector_t), dimension(:), intent(in) :: conn
-         integer :: i
-         if (size(conn) == 0) return
-         do i = 1, size(conn)
-            call map%set(key(conn(i)%id), i)
-         end do
-      end subroutine
-
-
-      subroutine addElemIdToCableMap(map, elemIds, elementIndex)
-         type(fhash_tbl_t), intent(inout) :: map
-         integer, dimension(:), intent(in) :: elemIds
-         integer :: elementIndex
-         integer :: i
-         do i = 1, size(elemIds)
-            call map%set(key(elemIds(i)), elementIndex)
-         end do
-      end subroutine
-
-      subroutine addElemIdToPositionMap(map, elemIds)
-         type(fhash_tbl_t), intent(inout) :: map
-         integer, dimension(:), allocatable, intent(in) :: elemIds
-         integer :: i
-         do i = 1, size(elemIds)
-            call map%set(key(elemIds(i)), i)
-         end do
-      end subroutine
-
-      function getCableElemIds(cable) result(res)
-         type(json_value), pointer :: cable
-         integer, dimension(:), allocatable :: res
-         if (this%existsAt(cable, J_ELEMENTIDS)) then
-            res = this%getIntsAt(cable, J_ELEMENTIDS)
-         else
-            allocate(res(0))
-            call log_msg(LOG_ERROR, 'SMBJSON', 'Error reading materialAssociation region: elementIds label not found')
-         end if
-      end function
-
-
       function readMTLNCable(j_cable) result(res)
          type(materialAssociation_t), intent(in) :: j_cable
-         type(Desplazamiento_t) :: mtln_despl
-         class(cable_t), pointer :: res
+         type(cable_input_t) :: res
          type(json_value_ptr_t) :: material
-         integer :: nConductors
-         logical :: found
          character(:), allocatable :: materialType
-         character(len=MAX_LINE) :: tagLabel
-         type(segment_t), dimension(:), allocatable :: cable_segments
-         real(kind=rkind), allocatable, dimension(:) :: cable_step_size
-         real(kind=rkind) :: totalLength
          material = this%matTable%getId(j_cable%materialId)
          materialType = this%getStrAt(material%p, J_TYPE)
-         mtln_despl = buildMTLNDespl()
-         cable_segments = buildSegments(j_cable, mtln_despl)
-         cable_step_size = buildStepSize(cable_segments, mtln_despl)
-         totalLength = sum(cable_step_size)
          select case (materialType)
          case (J_MAT_TYPE_SHIELDED_MULTIWIRE)
-            allocate(shielded_multiwire_t :: res)
-            select type(res)
-            type is(shielded_multiwire_t)
-               res%transfer_impedance = buildTransferImpedance(material)
-               call assignPULProperties(res, material, size(j_cable%elementIds))
-               if (j_cable%hasTotalResistance) then
-                  res%resistance_per_meter = vectorToDiagonalMatrix( &
-                     j_cable%totalResistance / totalLength)
-               end if
-            end select
-         case (J_MAT_TYPE_UNSHIELDED_MULTIWIRE, J_MAT_TYPE_WIRE)
-            allocate(unshielded_multiwire_t :: res)
-            select type(res)
-            type is(unshielded_multiwire_t)
-               call assignInCellProperties(res, material, size(j_cable%elementIds))
-               if (j_cable%hasTotalResistance) then
-                  res%resistance_per_meter = vectorToDiagonalMatrix( &
-                     j_cable%totalResistance / totalLength)
-               end if
-               write(tagLabel, '(i10)') j_cable%elementIds(1)
-               res%tag = trim(adjustl(tagLabel))
-            end select
+            res%cable_type = CABLE_TYPE_SHIELDED_MULTIWIRE
+            res%transfer_impedance = buildTransferImpedance(material)
+            call assignPULProperties(res, material, size(j_cable%elementIds))
+         case (J_MAT_TYPE_UNSHIELDED_MULTIWIRE)
+            res%cable_type = CABLE_TYPE_UNSHIELDED_MULTIWIRE
+            call assignInCellProperties(res, material, size(j_cable%elementIds))
+         case (J_MAT_TYPE_WIRE)
+            res%cable_type = CABLE_TYPE_WIRE
+            call assignInCellProperties(res, material, size(j_cable%elementIds))
          case default
             call log_msg(LOG_ERROR, 'SMBJSON', "Error reading cable: material type is not valid")
          end select
-         res%initial_connector => findConnectorWithId(j_cable%initialConnectorId)
-         res%end_connector => findConnectorWithId(j_cable%endConnectorId)
+         if (j_cable%hasTotalResistance) res%total_resistance = j_cable%totalResistance
          res%name = j_cable%name
-         res%segments = cable_segments
-         res%n_segments = size(cable_segments)
-         res%step_size = cable_step_size
-
+         res%element_ids = j_cable%elementIds
+         res%linels = readCableLinels(j_cable%elementIds(1))
+         res%contained_within_element_id = j_cable%containedWithinElementId
+         res%initial_connector_id = j_cable%initialConnectorId
+         res%end_connector_id = j_cable%endConnectorId
       end function
 
-      function buildMTLNDespl() result(res)
-         type(Desplazamiento_t) :: despl, res
-         despl = this%readGrid()
-         res%nx = despl%nx
-         res%ny = despl%ny
-         res%nz = despl%nz
-         call copyAndEnlargeDes(res%desX, despl%desX, despl%mX2)
-         call copyAndEnlargeDes(res%desY, despl%desY, despl%mY2)
-         call copyAndEnlargeDes(res%desZ, despl%desZ, despl%mZ2)
+      function readCableLinels(polylineId) result(res)
+         integer, intent(in) :: polylineId
+         type(direction_t), dimension(:), allocatable :: res
+         type(linel_t), dimension(:), allocatable :: linels
+         integer :: i
+         linels = this%mesh%polylineToLinels(this%mesh%getPolyline(polylineId))
+         allocate(res(size(linels)))
+         do i = 1, size(linels)
+            res(i)%x = linels(i)%cell(1)
+            res(i)%y = linels(i)%cell(2)
+            res(i)%z = linels(i)%cell(3)
+            res(i)%orientation = linels(i)%orientation
+         end do
       end function
-
-      subroutine copyAndEnlargeDes(copy, d, n)
-         real(kind=RKIND), dimension(:), pointer :: copy, d
-         integer :: n
-         allocate(copy(0:n-1))
-         if (size(d) == 1) then
-            copy(:) = d(1)
-         else
-            copy = d
-         end if
-      end subroutine
 
       function buildTransferImpedance(mat) result(res)
          type(json_value_ptr_t):: mat
@@ -4844,7 +4484,7 @@ contains
       end function
 
       subroutine assignPULProperties(res, mat, n)
-         type(shielded_multiwire_t), intent(inout) :: res
+         type(cable_input_t), intent(inout) :: res
          type(json_value_ptr_t) :: mat
          integer, intent(in) :: n
          real(kind=rkind), dimension(:,:), allocatable :: null_matrix
@@ -4879,7 +4519,7 @@ contains
       end subroutine
 
       subroutine assignInCellProperties(res, mat, n)
-         type(unshielded_multiwire_t), intent(inout) :: res
+         type(cable_input_t), intent(inout) :: res
          type(json_value_ptr_t) :: mat
          type(json_value), pointer :: multipolarExpansionPtr
          integer, intent(in) :: n
@@ -4911,19 +4551,19 @@ contains
          end if
 
          if (areFixedInCell) then
-            res%cell_inductance_per_meter = this%getMatrixAt(mat%p, J_MAT_MULTIWIRE_INDUCTANCE,found)
-            res%cell_capacitance_per_meter = this%getMatrixAt(mat%p, J_MAT_MULTIWIRE_CAPACITANCE,found)
+            res%inductance_per_meter = this%getMatrixAt(mat%p, J_MAT_MULTIWIRE_INDUCTANCE,found)
+            res%capacitance_per_meter = this%getMatrixAt(mat%p, J_MAT_MULTIWIRE_CAPACITANCE,found)
             allocate(res%multipolar_expansion(0))
          else if (areMultipolarInCell) then
-            res%cell_inductance_per_meter = null_matrix
-            res%cell_capacitance_per_meter = null_matrix
+            res%inductance_per_meter = null_matrix
+            res%capacitance_per_meter = null_matrix
 
             call this%core%get(mat%p, J_MAT_MULTIWIRE_MULTIPOLAR_EXPANSION, multipolarExpansionPtr)
             allocate(res%multipolar_expansion(1))
             call readMultipolarExpansion(multipolarExpansionPtr, res%multipolar_expansion(1))
          else if (hasRadius) then
-            res%cell_inductance_per_meter = null_matrix
-            res%cell_capacitance_per_meter = null_matrix
+            res%inductance_per_meter = null_matrix
+            res%capacitance_per_meter = null_matrix
             allocate(res%multipolar_expansion(0))
             res%radius = this%getRealAt(mat%p, J_MAT_WIRE_RADIUS, default=0.0_RKIND)
          end if
@@ -5020,120 +4660,6 @@ contains
          end do
 
       end subroutine
-
-      function buildSegments(j_cable, despl) result(res)
-         type(materialAssociation_t), intent(in) :: j_cable
-         type(Desplazamiento_t), intent(in) :: despl
-         type(segment_t), dimension(:), allocatable :: res
-
-         integer, dimension(:), allocatable :: elemIds
-         type(linel_t), dimension(:), allocatable :: linels
-         type(coordinate_t) :: coord
-         integer :: i,j, prevOr
-         type(polyline_t) :: temp
-         elemIds = j_cable%elementIds
-         temp = this%mesh%getPolyline(elemIds(1))
-         linels = this%mesh%polylineToLinels(temp)
-         prevOr = 0
-         allocate(res(size(linels)))
-         do i = 1, size(linels)
-            res(i)%x = linels(i)%cell(1)
-            res(i)%y = linels(i)%cell(2)
-            res(i)%z = linels(i)%cell(3)
-            res(i)%orientation = linels(i)%orientation
-            if (prevOr == abs(res(i)%orientation)) then
-               res(i)%dualBox = res(i-1)%dualBox
-               res(i)%d1 = res(i-1)%d1
-               res(i)%d2 = res(i-1)%d2
-            else
-               select case(abs(res(i)%orientation))
-               case(DIR_X)
-                  res(i)%dualBox = getdualBoxYZ(res(i), despl)
-                  res(i)%d1 = despl%desY(res(i)%y-1)
-                  res(i)%d2 = despl%desZ(res(i)%z-1)
-               case(DIR_Y)
-                  res(i)%dualBox = getdualBoxZX(res(i), despl)
-                  res(i)%d1 = despl%desZ(res(i)%z-1)
-                  res(i)%d2 = despl%desX(res(i)%x-1)
-               case(DIR_Z)
-                  res(i)%dualBox = getdualBoxXY(res(i), despl)
-                  res(i)%d1 = despl%desX(res(i)%x-1)
-                  res(i)%d2 = despl%desY(res(i)%y-1)
-
-               end select
-            end if
-            prevOr = abs(res(i)%orientation)
-         end do
-      end function
-
-      pure integer function clip(i, lo, hi)
-         integer, intent(in) :: i, lo, hi
-         clip = max(lo, min(i, hi))
-      end function clip
-
-      function getdualBoxYZ(segment, despl) result (res)
-         type(Desplazamiento_t), intent(in) :: despl
-         type(segment_t), intent(in) :: segment
-         type(box_2d_t) :: res
-         integer :: y0, y1, z0, z1
-
-         y0 = clip(segment%y-1, 0, size(despl%desY)-1)
-         y1 = clip(segment%y,   0, size(despl%desY)-1)
-         z0 = clip(segment%z-1, 0, size(despl%desZ)-1)
-         z1 = clip(segment%z,   0, size(despl%desZ)-1)
-
-         res%minBound = [-0.5 * despl%desY(y0), -0.5 * despl%desZ(z0)]
-         res%maxBound = [ 0.5 * despl%desY(y1),  0.5 * despl%desZ(z1)]
-      end function
-
-      function getdualBoxXY(segment, despl) result (res)
-         type(Desplazamiento_t), intent(in) :: despl
-         type(segment_t), intent(in) :: segment
-         type(box_2d_t) :: res
-         integer :: x0, x1, y0, y1
-
-         x0 = clip(segment%x-1, 0, size(despl%desX)-1)
-         x1 = clip(segment%x,   0, size(despl%desX)-1)
-         y0 = clip(segment%y-1, 0, size(despl%desY)-1)
-         y1 = clip(segment%y,   0, size(despl%desY)-1)
-
-         res%minBound = [-0.5 * despl%desX(x0), -0.5 * despl%desY(y0)]
-         res%maxBound = [ 0.5 * despl%desX(x1),  0.5 * despl%desY(y1)]
-      end function
-
-      function getdualBoxZX(segment, despl) result (res)
-         type(Desplazamiento_t), intent(in) :: despl
-         type(segment_t), intent(in) :: segment
-         type(box_2d_t) :: res
-         integer :: z0, z1, x0, x1
-
-         z0 = clip(segment%z-1, 0, size(despl%desZ)-1)
-         z1 = clip(segment%z,   0, size(despl%desZ)-1)
-         x0 = clip(segment%x-1, 0, size(despl%desX)-1)
-         x1 = clip(segment%x,   0, size(despl%desX)-1)
-
-         res%minBound = [-0.5 * despl%desZ(z0), -0.5 * despl%desX(x0)]
-         res%maxBound = [ 0.5 * despl%desZ(z1),  0.5 * despl%desX(x1)]
-      end function
-
-      function buildStepSize(segments, despl) result(res)
-         type(segment_t), dimension(:), allocatable :: segments
-         type(Desplazamiento_t), intent(in) :: despl
-         real(kind=rkind), allocatable, dimension(:) :: res
-         integer :: i, or
-         allocate(res(size(segments)))
-         do i = 1, size(segments)
-            or = abs(segments(i)%orientation)
-            select case(or)
-            case(DIR_X)
-               res(i) = despl%desX(segments(i)%x)
-            case(DIR_Y)
-               res(i) = despl%desY(segments(i)%y)
-            case(DIR_Z)
-               res(i) = despl%desZ(segments(i)%z)
-            end select
-         end do
-      end function
 
       function readTransferImpedance(z) result(res)
          type(json_value), pointer :: z
@@ -5420,15 +4946,18 @@ contains
       type(json_value_ptr_t), allocatable :: res(:)
       character(kind=JSON_CK, len=*) :: key, scalarValue
       type(json_value), pointer :: place, src
+      type(json_value_ptr_t), dimension(:), allocatable :: children
       character(kind=JSON_CK, len=:), allocatable :: typeStr
       integer :: i, j, n
       logical :: found
       character(len=BUFSIZE) :: errorMsg
 
+      children = getChildren(this%core, place)
+
       ! Precounting.
       n = 0
-      do i = 1, this%core%count(place)
-         call this%core%get_child(place, i, src)
+      do i = 1, size(children)
+         src => children(i)%p
          typeStr = this%getStrAt(src, key, found)
          call this%core%get(src, key, typeStr, found)
          if(.not. found) then
@@ -5442,8 +4971,8 @@ contains
 
       allocate(res(n))
       j = 1
-      do i = 1, this%core%count(place)
-         call this%core%get_child(place, i, src)
+      do i = 1, size(children)
+         src => children(i)%p
          typeStr = this%getStrAt(src, key, found)
          if(found .and. typeStr == scalarValue) then
             res(j)%p => src

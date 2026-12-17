@@ -11,6 +11,8 @@ extern "C" int test_mesh_polyline_to_linel();
 
 extern "C" int test_parser_ctor();
 extern "C" int test_parser_read_mesh();
+extern "C" int test_parser_tools_get_children();
+extern "C" int test_parser_read_mesh_many_intervals();
 extern "C" int test_parser_read_conformal_volume();
 extern "C" int test_parser_read_conformal_local_coordinates();
 extern "C" int test_parser_reject_conformal_missing_coordinates();
@@ -73,6 +75,8 @@ TEST(smbjson, mesh_polyline_to_linel)    { EXPECT_EQ(0, test_mesh_polyline_to_li
 
 TEST(smbjson, parser_ctor)               { EXPECT_EQ(0, test_parser_ctor()); }
 TEST(smbjson, parser_read_mesh)          { EXPECT_EQ(0, test_parser_read_mesh()); }
+TEST(smbjson, parser_tools_get_children) { EXPECT_EQ(0, test_parser_tools_get_children()); }
+TEST(smbjson, parser_read_mesh_many_intervals) { EXPECT_EQ(0, test_parser_read_mesh_many_intervals()); }
 TEST(smbjson, parser_read_conf_volume)   { EXPECT_EQ(0, test_parser_read_conformal_volume()); }
 TEST(smbjson, parser_read_conf_local_coordinates) { EXPECT_EQ(0, test_parser_read_conformal_local_coordinates()); }
 TEST(smbjson, parser_reject_conf_missing_coordinates) { EXPECT_EQ(0, test_parser_reject_conformal_missing_coordinates()); }

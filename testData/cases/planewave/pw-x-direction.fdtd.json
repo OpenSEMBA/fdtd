@@ -1,0 +1,196 @@
+{
+    "format": "FDTD Input file",
+    "__comments": "Planewave travelling along +x with E along -y through an empty box (issue #98).",
+    "general": {
+        "timeStep": 5e-11,
+        "numberOfSteps": 400
+    },
+    "boundary": {
+        "all": {
+            "type": "mur"
+        }
+    },
+    "mesh": {
+        "grid": {
+            "numberOfCells": [
+                12,
+                6,
+                6
+            ],
+            "steps": {
+                "x": [
+                    0.01
+                ],
+                "y": [
+                    0.01
+                ],
+                "z": [
+                    0.01
+                ]
+            }
+        },
+        "coordinates": [
+            {
+                "id": 1,
+                "relativePosition": [
+                    1,
+                    3,
+                    3
+                ]
+            },
+            {
+                "id": 2,
+                "relativePosition": [
+                    4,
+                    3,
+                    3
+                ]
+            },
+            {
+                "id": 3,
+                "relativePosition": [
+                    8,
+                    3,
+                    3
+                ]
+            },
+            {
+                "id": 4,
+                "relativePosition": [
+                    11,
+                    3,
+                    3
+                ]
+            }
+        ],
+        "elements": [
+            {
+                "id": 1,
+                "type": "node",
+                "coordinateIds": [
+                    1
+                ]
+            },
+            {
+                "id": 2,
+                "type": "node",
+                "coordinateIds": [
+                    2
+                ]
+            },
+            {
+                "id": 3,
+                "type": "node",
+                "coordinateIds": [
+                    3
+                ]
+            },
+            {
+                "id": 4,
+                "type": "node",
+                "coordinateIds": [
+                    4
+                ]
+            },
+            {
+                "id": 5,
+                "type": "cell",
+                "name": "pw-box",
+                "intervals": [
+                    [
+                        [
+                            2,
+                            2,
+                            2
+                        ],
+                        [
+                            10,
+                            5,
+                            5
+                        ]
+                    ]
+                ]
+            }
+        ]
+    },
+    "sources": [
+        {
+            "type": "planewave",
+            "magnitudeFile": "gauss_1GHz.exc",
+            "elementIds": [
+                5
+            ],
+            "direction": {
+                "theta": 1.5707963268,
+                "phi": 0.0
+            },
+            "polarization": {
+                "theta": 1.5707963268,
+                "phi": 4.7123889804
+            }
+        }
+    ],
+    "probes": [
+        {
+            "name": "before",
+            "type": "point",
+            "elementIds": [
+                1
+            ],
+            "directions": [
+                "x",
+                "y",
+                "z"
+            ]
+        },
+        {
+            "name": "near",
+            "type": "point",
+            "elementIds": [
+                2
+            ],
+            "directions": [
+                "x",
+                "y",
+                "z"
+            ]
+        },
+        {
+            "name": "near_magnetic",
+            "type": "point",
+            "field": "magnetic",
+            "elementIds": [
+                2
+            ],
+            "directions": [
+                "x",
+                "y",
+                "z"
+            ]
+        },
+        {
+            "name": "far",
+            "type": "point",
+            "elementIds": [
+                3
+            ],
+            "directions": [
+                "x",
+                "y",
+                "z"
+            ]
+        },
+        {
+            "name": "after",
+            "type": "point",
+            "elementIds": [
+                4
+            ],
+            "directions": [
+                "x",
+                "y",
+                "z"
+            ]
+        }
+    ]
+}

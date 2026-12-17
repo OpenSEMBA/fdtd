@@ -111,6 +111,7 @@ jobs:
       env:
         SEMBA_FDTD_ENABLE_MPI: ${{ matrix.mpi }}
         SEMBA_FDTD_ENABLE_MTLN: ${{ matrix.mtln }}
+        OMPI_MCA_rmaps_base_oversubscribe: ${{ matrix.compiler.name == 'gcc' && '1' || '' }}
       run: |
         set -o pipefail
         python -m pytest -vv test/ --durations=0 --junitxml=build/pytest-results.xml 2>&1 | tee build/pytest-duration.log

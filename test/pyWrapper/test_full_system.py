@@ -250,50 +250,124 @@ def test_holland(tmp_path):
     assert np.allclose(expected_i_interp, p["current"], rtol=1e-4, atol=5e-5)
 
 
+
+
+def _holland_with_short_end(tmp_path):
+    """Holland 1981 wire (z = 7..17 at x = y = 11) with a short termination on its end (z = 17)."""
+    solver = FDTD(
+        input_filename=CASES_FOLDER + "holland/holland1981.fdtd.json",
+        path_to_exe=SEMBA_EXE,
+        run_in_folder=tmp_path,
+    )
+    solver["general"]["numberOfSteps"] = 10
+    solver["materials"].append({"id": 3, "type": "terminal", "terminations": [{"type": "short"}]})
+    solver["materialAssociations"][0]["endTerminalId"] = 3
+    return solver
+
+
+def _add_block_at_wire_end(solver, material):
+    """Adds a 2x2x1 block of the given material whose bottom face holds the wire end."""
+    material["id"] = 4
+    solver["materials"].append(material)
+    solver["mesh"]["elements"].append(
+        {"id": 5, "type": "cell", "intervals": [[[10, 10, 17], [12, 12, 18]]]}
+    )
+    solver["materialAssociations"].append({"materialId": 4, "elementIds": [5]})
+
+
+def _add_second_wire(solver, share_end_coordinate):
+    """Adds a wire from the first wire's end (11, 11, 17) towards +y.
+
+    It starts either on the first wire's own end coordinate (id 3) or on a new coordinate at the
+    same position. Wires only connect through a shared coordinate, as in both wire solvers.
+    """
+    coordinates = solver["mesh"]["coordinates"]
+    start_id = 3
+    if not share_end_coordinate:
+        start_id = 5
+        coordinates.append({"id": 5, "relativePosition": [11, 11, 17]})
+    coordinates.append({"id": 6, "relativePosition": [11, 15, 17]})
+    solver["mesh"]["elements"].append({"id": 6, "type": "polyline", "coordinateIds": [start_id, 6]})
+    solver["materialAssociations"].append(
+        {"name": "second_wire", "materialId": 1, "initialTerminalId": 2, "endTerminalId": 2,
+         "elementIds": [6]}
+    )
+
+
+def _put_wire_end_on_pec_upper_z_boundary(solver):
+    solver["mesh"]["coordinates"][2]["relativePosition"] = [11, 11, 22]
+    boundary = solver["boundary"]
+    pml = boundary.pop("all")
+    for face in ["xLower", "xUpper", "yLower", "yUpper", "zLower"]:
+        boundary[face] = dict(pml)
+    boundary["zUpper"] = {"type": "pec"}
+
+
 @pytest.mark.wires
 @pytest.mark.termination
-@pytest.mark.probes
-def test_holland_short_terminals_match_open_terminals(tmp_path):
-    """Verify short terminal definitions preserve this Holland-case response."""
-    fn = CASES_FOLDER + "holland/holland1981.fdtd.json"
-    number_of_steps = 1000
+def test_floating_short_terminal_is_fatal(tmp_path):
+    """A short termination that touches nothing has nothing to short to and stops the run (#387).
 
-    folder_open = os.path.join(tmp_path, "open_terminals")
-    os.makedirs(folder_open)
-    solver_open = FDTD(
-        input_filename=fn, path_to_exe=SEMBA_EXE, run_in_folder=folder_open
-    )
-    solver_open["general"]["numberOfSteps"] = number_of_steps
-    solver_open.run()
+    Holland (non-MTLN builds) and MTLN wires must behave the same.
+    """
+    solver = _holland_with_short_end(tmp_path)
 
-    probe_open = Probe(_get_solved_probe_folder(solver_open, "mid_point"))
+    with pytest.raises(AssertionError):
+        solver.run()
 
-    folder_short = os.path.join(tmp_path, "short_terminals")
-    os.makedirs(folder_short)
-    solver_short = FDTD(
-        input_filename=fn, path_to_exe=SEMBA_EXE, run_in_folder=folder_short
-    )
-    solver_short["general"]["numberOfSteps"] = number_of_steps
-    solver_short["materials"][1]["terminations"][0]["type"] = "short"
-    solver_short.run()
+    assert FLOATING_SHORT_MESSAGE in solver.output.stdout
 
-    probe_short = Probe(_get_solved_probe_folder(solver_short, "mid_point"))
 
-    check_values_are_comparable(probe_open["current"].to_numpy())
-    check_values_are_comparable(probe_short["current"].to_numpy())
-    
-    assert np.allclose(
-        probe_open["time"].to_numpy(),
-        probe_short["time"].to_numpy(),
-        rtol=0.0,
-        atol=0.0,
-    )
-    assert np.allclose(
-        probe_open["current"].to_numpy(),
-        probe_short["current"].to_numpy(),
-        rtol=1e-4,
-        atol=5e-5,
-    )
+@pytest.mark.wires
+@pytest.mark.termination
+def test_short_terminal_on_lossless_dielectric_is_fatal(tmp_path):
+    """A lossless dielectric does not ground a wire end, so a short on it is still floating (#387)."""
+    solver = _holland_with_short_end(tmp_path)
+    _add_block_at_wire_end(solver, {"type": "isotropic", "relativePermittivity": 4.0})
+
+    with pytest.raises(AssertionError):
+        solver.run()
+
+    assert FLOATING_SHORT_MESSAGE in solver.output.stdout
+
+
+@pytest.mark.wires
+@pytest.mark.termination
+def test_short_terminal_on_unconnected_wire_is_fatal(tmp_path):
+    """A wire at the same position under another coordinate is not connected, so the short is floating (#387)."""
+    solver = _holland_with_short_end(tmp_path)
+    _add_second_wire(solver, share_end_coordinate=False)
+
+    with pytest.raises(AssertionError):
+        solver.run()
+
+    assert FLOATING_SHORT_MESSAGE in solver.output.stdout
+
+
+@pytest.mark.wires
+@pytest.mark.termination
+@pytest.mark.parametrize(
+    "connect",
+    [
+        pytest.param(lambda s: _add_block_at_wire_end(s, {"type": "pec"}), id="pec_block"),
+        pytest.param(
+            lambda s: _add_block_at_wire_end(
+                s, {"type": "isotropic", "relativePermittivity": 1.0, "electricConductivity": 1e3}
+            ),
+            id="lossy_block",
+        ),
+        pytest.param(_put_wire_end_on_pec_upper_z_boundary, id="pec_boundary"),
+        pytest.param(lambda s: _add_second_wire(s, share_end_coordinate=True), id="wire_shared_coordinate"),
+    ],
+)
+def test_short_terminal_with_contact_runs(tmp_path, connect):
+    """A short termination touching a conductor, a PEC boundary or another wire is accepted (#387)."""
+    solver = _holland_with_short_end(tmp_path)
+    connect(solver)
+
+    solver.run()
+
+    assert FLOATING_SHORT_MESSAGE not in solver.output.stdout
 
 
 @no_mtln_skip
@@ -795,6 +869,71 @@ def test_planewave_in_box(tmp_path):
     zeros = np.zeros_like(before.data["field"])
     assert np.allclose(before.data["field"].to_numpy(), zeros, atol=5e-4)
     assert np.allclose(after.data["field"].to_numpy(), zeros, atol=5e-4)
+
+
+@pytest.mark.planewave
+@pytest.mark.probes
+def test_planewave_x_direction_minus_y_polarization(tmp_path):
+    """Verify a plane wave travelling along +x with E along -y and H along -z.
+
+    The source uses direction (theta, phi) = (pi/2, 0) and polarization
+    (theta, phi) = (pi/2, 3*pi/2). The pulse must appear only in Ey, with the
+    sign of the excitation, reach the far probe one transit time after the
+    near probe, keep |Ey|/|Hz| equal to the vacuum impedance, and stay inside
+    the plane-wave box.
+    """
+    fn = CASES_FOLDER + "planewave/pw-x-direction.fdtd.json"
+    solver = FDTD(fn, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
+
+    solver.run()
+
+    def components(probe_name, field):
+        probes = {}
+        for folder in solver.getSolvedProbeFolders(probe_name):
+            probe = Probe(folder)
+            if probe.field == field:
+                probes[probe.direction] = probe.data
+        assert sorted(probes) == ["x", "y", "z"]
+        return probes
+
+    near = components("near", "E")
+    far = components("far", "E")
+    near_magnetic = components("near_magnetic", "H")
+
+    for probes in (near, far):
+        ey = probes["y"]["field"].to_numpy()
+        incident = probes["y"]["incident"].to_numpy()
+        peak = np.argmax(np.abs(ey))
+
+        # The polarization points along -y, so Ey follows the excitation
+        # with a negative sign; the incident column already carries it.
+        assert ey[peak] < -0.99
+        assert np.corrcoef(ey, incident)[0, 1] > 0.999
+        for transverse in ("x", "z"):
+            assert np.max(np.abs(probes[transverse]["field"].to_numpy())) < 1e-5
+
+    # Propagation along +x: the pulse reaches x = 8 cells one transit time
+    # after x = 4 cells.
+    time = near["y"]["time"].to_numpy()
+    dt = time[1] - time[0]
+    near_peak = time[np.argmax(np.abs(near["y"]["field"].to_numpy()))]
+    far_peak = time[np.argmax(np.abs(far["y"]["field"].to_numpy()))]
+    expected_delay = 4 * 0.01 / c
+    assert abs((far_peak - near_peak) - expected_delay) < 2 * dt
+
+    # E x H must point along +x: with E along -y, H lies along -z.
+    ey = near["y"]["field"].to_numpy()
+    hz = near_magnetic["z"]["field"].to_numpy()
+    assert hz[np.argmax(np.abs(hz))] < 0
+    assert np.corrcoef(ey, hz)[0, 1] > 0.99
+    eta_0 = np.sqrt(mu_0 / epsilon_0)
+    assert np.max(np.abs(ey)) / np.max(np.abs(hz)) == pytest.approx(eta_0, rel=0.01)
+    for transverse in ("x", "y"):
+        assert np.max(np.abs(near_magnetic[transverse]["field"].to_numpy())) < 1e-5
+
+    for probe_name in ("before", "after"):
+        for component in components(probe_name, "E").values():
+            assert np.max(np.abs(component["field"].to_numpy())) < 1e-3
 
 
 @pytest.mark.planewave

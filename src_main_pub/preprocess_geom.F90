@@ -4755,6 +4755,15 @@ contains
          end do
       end subroutine
 
+      ! Only the components inside this rank's bounding box get a plane
+      ! normal. The others keep the invalid value (-1): under MPI their media
+      ! live on another rank and must not be read here.
+      logical function hasThinSlotNormal(slot, component)
+         integer(kind=4), intent(in) :: slot, component
+
+         hasThinSlotNormal = thinSlotData(slot)%normal(component) > 0
+      end function
+
       ! A thin slot embedded in a conductive sheet must not run along the
       ! sheet boundary. Legacy NFDE files describe sheets as many single-cell
       ! (!!!1PNT) entries, so the test is done on the assembled conductor in
@@ -4771,6 +4780,7 @@ contains
             ! Surface-defined slots are validated by the embedded mesher, which
             ! already enforces the sheet-perimeter rule before export.
             if (isSurfaceThinSlot(this%tSlots%Tg(slot)%TgC(a))) cycle
+            if (.not. hasThinSlotNormal(slot, a)) cycle
             if (.not. getThinSlotParallelLines(this%tSlots%Tg(slot)%TgC(a), &
                                                thinSlotData(slot)%normal(a), &
                                                ownMedium, minusMedium, plusMedium)) cycle
@@ -4870,10 +4880,10 @@ contains
          type(ThinSlotComp_t) :: first, second
 
          do firstIndex = 1, this%tSlots%Tg(slot)%n_tgc - 1
-            if (thinSlotData(slot)%normal(firstIndex) <= 0) cycle
+            if (.not. hasThinSlotNormal(slot, firstIndex)) cycle
             first = this%tSlots%Tg(slot)%TgC(firstIndex)
             do secondIndex = firstIndex + 1, this%tSlots%Tg(slot)%n_tgc
-               if (thinSlotData(slot)%normal(secondIndex) <= 0) cycle
+               if (.not. hasThinSlotNormal(slot, secondIndex)) cycle
                if (abs(thinSlotData(slot)%normal(firstIndex)) /= &
                    abs(thinSlotData(slot)%normal(secondIndex))) cycle
                second = this%tSlots%Tg(slot)%TgC(secondIndex)
@@ -4916,9 +4926,11 @@ contains
          type(ThinSlotComp_t) :: first, second
 
          do a = 1, this%tSlots%Tg(slot)%n_tgc - 1
+            if (.not. hasThinSlotNormal(slot, a)) cycle
             first = this%tSlots%Tg(slot)%TgC(a)
             call componentTerminal(first, ax, ay, az)
             do b = a + 1, this%tSlots%Tg(slot)%n_tgc
+               if (.not. hasThinSlotNormal(slot, b)) cycle
                second = this%tSlots%Tg(slot)%TgC(b)
                if (abs(thinSlotData(slot)%normal(a)) /= abs(thinSlotData(slot)%normal(b)) .or. &
                    first%dir == second%dir) cycle
@@ -5115,6 +5127,7 @@ contains
          type(ThinSlotComp_t) :: component
 
          do a = 1, this%tSlots%Tg(slot)%n_tgc
+            if (.not. hasThinSlotNormal(slot, a)) cycle
             component = this%tSlots%Tg(slot)%TgC(a)
             call componentTerminal(component, vx, vy, vz)
             if (thinSlotVertexDegree(slot, vx, vy, vz, thinSlotData(slot)%normal(a)) /= 1) cycle
@@ -5190,7 +5203,14 @@ contains
 
          thinSlotVertexDegree = 0
          do a = 1, this%tSlots%Tg(slot)%n_tgc
-            if (abs(thinSlotData(slot)%normal(a)) /= abs(normal)) cycle
+            if (hasThinSlotNormal(slot, a)) then
+               if (abs(thinSlotData(slot)%normal(a)) /= abs(normal)) cycle
+            else
+               ! A component outside this rank has no normal. If it touches
+               ! the vertex and runs perpendicular to the normal, it lies in
+               ! the same plane, so the degree matches the serial run.
+               if (this%tSlots%Tg(slot)%TgC(a)%dir == abs(normal)) cycle
+            end if
             if (this%tSlots%Tg(slot)%TgC(a)%i == vx .and. this%tSlots%Tg(slot)%TgC(a)%j == vy .and. &
                this%tSlots%Tg(slot)%TgC(a)%k == vz) thinSlotVertexDegree = thinSlotVertexDegree + 1
             call componentTerminal(this%tSlots%Tg(slot)%TgC(a), ex, ey, ez)
@@ -5231,25 +5251,30 @@ contains
          integer(kind=4), intent(in) :: normal
          integer(kind=4), intent(out) :: sourceMedium
          integer(kind=IKINDMTAG), intent(out) :: sourceTag
+         integer(kind=4) :: i, j, k
 
+         i = component%i
+         j = component%j
+         k = component%k
          sourceMedium = -1
          sourceTag = 0
          select case (abs(normal))
          case (IEX)
-            if (component%dir == IEY) sourceMedium = media%sggMiEz(component%i, component%j, component%k)
-            if (component%dir == IEZ) sourceMedium = media%sggMiEy(component%i, component%j, component%k)
+            if (component%dir == IEY .and. inEzBounds(i, j, k)) sourceMedium = media%sggMiEz(i, j, k)
+            if (component%dir == IEZ .and. inEyBounds(i, j, k)) sourceMedium = media%sggMiEy(i, j, k)
          case (IEY)
-            if (component%dir == IEX) sourceMedium = media%sggMiEz(component%i, component%j, component%k)
-            if (component%dir == IEZ) sourceMedium = media%sggMiEx(component%i, component%j, component%k)
+            if (component%dir == IEX .and. inEzBounds(i, j, k)) sourceMedium = media%sggMiEz(i, j, k)
+            if (component%dir == IEZ .and. inExBounds(i, j, k)) sourceMedium = media%sggMiEx(i, j, k)
          case (IEZ)
-            if (component%dir == IEX) sourceMedium = media%sggMiEy(component%i, component%j, component%k)
-            if (component%dir == IEY) sourceMedium = media%sggMiEx(component%i, component%j, component%k)
+            if (component%dir == IEX .and. inEyBounds(i, j, k)) sourceMedium = media%sggMiEy(i, j, k)
+            if (component%dir == IEY .and. inExBounds(i, j, k)) sourceMedium = media%sggMiEx(i, j, k)
          end select
-         if (sourceMedium >= 0 .and. sourceMedium <= sgg%NumMedia) then
-            if (sgg%Med(sourceMedium)%Is%ThinSlot) sourceTag = media%sggMtag(component%i, component%j, component%k)
-            if (.not. sgg%Med(sourceMedium)%Is%ThinSlot) sourceMedium = -1
-         else
+         if (sourceMedium < 0 .or. sourceMedium > sgg%NumMedia) then
             sourceMedium = -1
+         else if (.not. sgg%Med(sourceMedium)%Is%ThinSlot .or. .not. inMtagBounds(i, j, k)) then
+            sourceMedium = -1
+         else
+            sourceTag = media%sggMtag(i, j, k)
          end if
       end subroutine
 
@@ -5351,6 +5376,11 @@ contains
       logical function inHzBounds(ii,jj,kk)
          integer(kind=4), intent(in) :: ii,jj,kk
          inHzBounds = ii >= Alloc_iHz_XI .and. ii <= Alloc_iHz_XE .and. jj >= Alloc_iHz_YI .and. jj <= Alloc_iHz_YE .and. &
+            kk >= Alloc_iHz_ZI .and. kk <= Alloc_iHz_ZE
+      end function
+      logical function inMtagBounds(ii,jj,kk)
+         integer(kind=4), intent(in) :: ii,jj,kk
+         inMtagBounds = ii >= Alloc_iHx_XI .and. ii <= Alloc_iHx_XE .and. jj >= Alloc_iHy_YI .and. jj <= Alloc_iHy_YE .and. &
             kk >= Alloc_iHz_ZI .and. kk <= Alloc_iHz_ZE
       end function
 

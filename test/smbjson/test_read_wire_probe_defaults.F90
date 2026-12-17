@@ -19,6 +19,7 @@ integer function test_read_wire_probe_defaults() bind (C) result(err)
    found = 0
    parser = parser_t(filename)
    problem = parser%readProblemDescription()
+   call buildParsedMTLN(problem)
    do i = 1, size(problem%mtln%probes)
       if (problem%mtln%probes(i)%probe_name == "no_field_probe") then
          found = found + 1
