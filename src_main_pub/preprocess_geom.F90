@@ -122,6 +122,7 @@ contains
       !
       type(ConformalMedia_t), dimension(:), allocatable :: conformal_volumes, conformal_surfaces, conformal_sgbc_surfaces
       real(kind=rkind), dimension(:), allocatable :: edge_ratios, face_ratios, sgbc_edge_ratios, sgbc_face_ratios
+      integer(kind=4), dimension(:), allocatable :: sgbc_structured_media
       type(side_tris_map_t), dimension(:), allocatable :: volume_side_maps, surface_side_maps, sgbc_side_maps
       type(steps_t) :: steps
       eps0=eps00; mu0=mu00; !hack to turn the step variables into globals
@@ -244,11 +245,75 @@ contains
 
       call getDifferentEdgeRatios(sgbc_edge_ratios, conformal_sgbc_surfaces)
       call getDifferentFaceRatios(sgbc_face_ratios, conformal_sgbc_surfaces)
+
+      ! how many surfaces with different profiles have ratios that are 0
+      call getSGBCProfilesWithNullRatios(sgbc_structured_media, conformal_sgbc_surfaces)
+
       if (ubound(conformal_sgbc_surfaces, 1) > 0) then
          contamedia = contamedia + ubound(sgbc_edge_ratios,1) + ubound(sgbc_face_ratios,1)
          if (findloc(sgbc_edge_ratios, 0.0, 1) /= 0) contamedia = contamedia - 1
+         contamedia = contamedia + size(sgbc_structured_media)
          if (findloc(sgbc_face_ratios, 0.0, 1) /= 0) contamedia = contamedia - 1
       end if
+
+      block
+         type(LossyThinSurface_t), pointer :: expanded(:)
+         integer :: old_size, lower, extra_lossy, n_lossy, idx, num_layers
+         extra_lossy = size(sgbc_structured_media)
+         if (extra_lossy > 0) then 
+            
+            old_size = size(this%LossyThinSurfs%cs)
+            if (old_size == 0 .and. .not. associated(this%LossyThinSurfs%cs)) allocate(this%LossyThinSurfs%cs(0))
+            lower = lbound(this%LossyThinSurfs%cs, 1)
+            allocate(expanded(lower:lower + old_size + extra_lossy - 1))
+            expanded(lower:lower + old_size - 1) = this%LossyThinSurfs%cs
+
+            n_lossy = 0
+            do i = 1, size(conformal_sgbc_surfaces)
+               idx = minloc(abs(sgbc_structured_media - conformal_sgbc_surfaces(i)%sgbc_profile%material_id),1)
+               if (idx == 0) continue
+               n_lossy = n_lossy + 1
+               num_layers = conformal_sgbc_surfaces(i)%sgbc_profile%num_layers
+               expanded(lower + old_size - 1 + n_lossy)%numLayers = num_layers
+               ! how many edge ratios are copied to c?
+               do j = 1, conformal_sgbc_surfaces(i)%n_edges_media
+                  if (conformal_sgbc_surfaces(i)%edge_media(j)%ratio == 0) then
+                     allocate(expanded(lower + old_size  -1 + n_lossy)%c(size(conformal_sgbc_surfaces(i)%edge_media(j)%edges)))    
+                     do k = 1, size(conformal_sgbc_surfaces(i)%edge_media(j)%edges)
+                        expanded(lower + old_size  -1 + n_lossy)%c(k)%Or = conformal_sgbc_surfaces(i)%edge_media(j)%edges(k)%direction
+                        expanded(lower + old_size  -1 + n_lossy)%c(k)%xi = conformal_sgbc_surfaces(i)%edge_media(j)%edges(k)%cell(1)
+                        expanded(lower + old_size  -1 + n_lossy)%c(k)%yi = conformal_sgbc_surfaces(i)%edge_media(j)%edges(k)%cell(2)
+                        expanded(lower + old_size  -1 + n_lossy)%c(k)%zi = conformal_sgbc_surfaces(i)%edge_media(j)%edges(k)%cell(3)
+                        expanded(lower + old_size  -1 + n_lossy)%c(k)%xe = conformal_sgbc_surfaces(i)%edge_media(j)%edges(k)%cell(1)
+                        expanded(lower + old_size  -1 + n_lossy)%c(k)%ye = conformal_sgbc_surfaces(i)%edge_media(j)%edges(k)%cell(2)
+                        expanded(lower + old_size  -1 + n_lossy)%c(k)%ze = conformal_sgbc_surfaces(i)%edge_media(j)%edges(k)%cell(3)
+                        select case (conformal_sgbc_surfaces(i)%edge_media(j)%edges(k)%direction)
+                        case(E_X)
+                           expanded(lower + old_size  -1 + n_lossy)%c(k)%xe = conformal_sgbc_surfaces(i)%edge_media(j)%edges(k)%material_coords(2)
+                        case(E_Y)
+                           expanded(lower + old_size  -1 + n_lossy)%c(k)%ye = conformal_sgbc_surfaces(i)%edge_media(j)%edges(k)%material_coords(2)
+                        case(E_Z)
+                           expanded(lower + old_size  -1 + n_lossy)%c(k)%ze = conformal_sgbc_surfaces(i)%edge_media(j)%edges(k)%material_coords(2)
+                        end select
+                        allocate(expanded(lower + old_size  -1 + n_lossy)%sigma(num_layers),source = conformal_sgbc_surfaces(i)%sgbc_profile%sigma)
+                        allocate(expanded(lower + old_size  -1 + n_lossy)%eps(num_layers), source = conformal_sgbc_surfaces(i)%sgbc_profile%eps)
+                        allocate(expanded(lower + old_size  -1 + n_lossy)%mu(num_layers), source = conformal_sgbc_surfaces(i)%sgbc_profile%mu)
+                        allocate(expanded(lower + old_size  -1 + n_lossy)%sigmam(num_layers), source = conformal_sgbc_surfaces(i)%sgbc_profile%sigmam)
+                        allocate(expanded(lower + old_size  -1 + n_lossy)%thk(num_layers), source = conformal_sgbc_surfaces(i)%sgbc_profile%thickness)
+                     end do
+                  end if
+               end do
+            end do
+            ! add nc, add "files"
+            ! lossy assumes a surface? what happens with a line?
+            deallocate(this%LossyThinSurfs%cs)
+            this%LossyThinSurfs%cs => expanded
+            nullify(expanded)
+            this%LossyThinSurfs%length_max = old_size + extra_lossy
+         end if 
+      end block
+      ! expand lossyThinSurface to hold an additional medium for each sgbc profile that has at least one edge with ratio = 0
+
 
 #ifdef CompileWithMTLN
       contamedia = contamedia + this%mtln%n_unsh
@@ -2571,10 +2636,11 @@ contains
          do j = 1, size(conformal_sgbc_surfaces)
             sgg%ConformalSGBCProfiles(j) = conformal_sgbc_surfaces(j)%sgbc_profile
             call addConformalMedia(sgg, media, conformal_sgbc_surfaces(j), sgbc_edge_ratios, &
-               sgbc_face_ratios, contamedia, sgbc_side_maps(j), isSurface, .true., j)
+               sgbc_face_ratios, contamedia, sgbc_side_maps(j), isSurface, .true., j, sgbc_structured_media)
          end do
          contamedia = contamedia + ubound(sgbc_edge_ratios,1) + ubound(sgbc_face_ratios,1)
          if (findloc(sgbc_edge_ratios, 0.0,1 ) /= 0) contamedia = contamedia - 1
+         contamedia = contamedia + size(sgbc_structured_media)
          if (findloc(sgbc_face_ratios, 0.0,1 ) /= 0) contamedia = contamedia - 1
       else
          allocate(sgg%ConformalSGBCProfiles(0))
@@ -5501,6 +5567,31 @@ contains
          end if
       end function changeTimeStepIfConformalNeeded
 
+      subroutine getSGBCProfilesWithNullRatios(sgbc_structured_media, conformal_sgbc_media)
+         type(ConformalMedia_t), dimension(:), allocatable, intent(in) :: conformal_sgbc_media
+         integer(kind=4), dimension(:), allocatable, intent(inout) :: sgbc_structured_media
+         integer(kind=4), dimension(:), allocatable :: countedProfiles
+         integer :: i, j, k
+         logical :: hasZero
+         integer :: res
+         allocate(countedProfiles(size(conformal_sgbc_media)), source = 0)
+         do i = 1, ubound(conformal_sgbc_media,1)
+            hasZero = .false.
+            do j = 1, ubound(conformal_sgbc_media(i)%edge_media,1)
+               if (eq_ratio(0.0, conformal_sgbc_media(i)%edge_media(j)%ratio, EDGE_RATIO_EQ_TOLERANCE)) then 
+                  hasZero = .true.
+                  exit
+               end if
+            end do
+            if (hasZero) then 
+               ! if (count(countedProfiles == conformal_sgbc_media(i)%sgbc_profile%material_id) == 0) &
+               countedProfiles(i) = conformal_sgbc_media(i)%sgbc_profile%material_id
+            end if
+         end do
+         ! allocate(sgbc_structured_media(count(countedProfiles /= 0)))
+         sgbc_structured_media = pack(countedProfiles, countedProfiles /= 0)
+      end subroutine
+
       subroutine getDifferentEdgeRatios(ratios, conformal_media)
          real(kind=rkind), dimension(:), allocatable, intent(inout) :: ratios
          type(ConformalMedia_t), dimension(:), allocatable, intent(in) :: conformal_media
@@ -5738,7 +5829,7 @@ contains
       end subroutine copyWrittenTags
 
       subroutine addConformalMedia(sgg, media, conformal_media, edge_ratios, face_ratios, contamedia, side_map, type, &
-                                   is_sgbc, profile_index)
+                                   is_sgbc, profile_index, sgbc_structured_media)
          type(SGGFDTDINFO_t), intent(inout) :: sgg
          type(media_matrices_t), intent(inout) :: media
          type(ConformalMedia_t), intent(in) :: conformal_media
@@ -5750,13 +5841,20 @@ contains
          integer(kind=4), intent(in) :: type
          logical, optional, intent(in) :: is_sgbc
          integer(kind=4), optional, intent(in) :: profile_index
+         integer(kind=4), dimension(:), allocatable, intent(in), optional :: sgbc_structured_media
          integer :: i, j
          logical :: sgbc_behavior
          integer(kind=4) :: sgbc_profile_index
+         integer(kind=4), dimension(:), allocatable :: sgbc_media
          sgbc_behavior = .false.
          if (present(is_sgbc)) sgbc_behavior = is_sgbc
          sgbc_profile_index = 0
          if (present(profile_index)) sgbc_profile_index = profile_index
+         if (present(sgbc_structured_media)) then 
+            sgbc_media = sgbc_structured_media
+         else 
+            allocate(sgbc_media(0))
+         end if
 
          if (findloc(edge_ratios, 0.0, 1) /= 0) then
             allocate(edge_ratios_no_zero(ubound(edge_ratios,1) - 1))
@@ -5784,7 +5882,7 @@ contains
             face_ratios_no_zero = face_ratios
          end if
          num_media = contamedia
-         call addConformalEdgeMedia(sgg, media, conformal_media, num_media, edge_ratios_no_zero, type, sgbc_behavior)
+         call addConformalEdgeMedia(sgg, media, conformal_media, num_media, edge_ratios_no_zero, type, sgbc_behavior, sgbc_profile_index, sgbc_media)
          num_media = contamedia + ubound(edge_ratios_no_zero,1)
          call addConformalFaceMedia(sgg, media, conformal_media, num_media, face_ratios_no_zero, type, &
                                     sgbc_behavior, sgbc_profile_index)
@@ -5818,7 +5916,6 @@ contains
             if (is_sgbc .and. conformal_media%face_media(j)%ratio == 0.0_RKIND) cycle
             if (conformal_media%face_media(j)%ratio /= 0) then
                face_media = num_media + minloc(abs(face_ratios - conformal_media%face_media(j)%ratio), 1)
-               ! face_media = num_media + findloc(face_ratios, conformal_media%face_media(j)%ratio, 1)
                sgg%Med(face_media)%Is%ConformalPEC = .not. is_sgbc
                sgg%Med(face_media)%Is%ConformalSGBC = is_sgbc
                sgg%Med(face_media)%Is%Needed = .TRUE.
@@ -5931,7 +6028,7 @@ contains
          res = res/ubound(triangles,1)
       end function
 
-      subroutine addConformalEdgeMedia(sgg, media, conformal_media, num_media, edge_ratios, type, is_sgbc)
+      subroutine addConformalEdgeMedia(sgg, media, conformal_media, num_media, edge_ratios, type, is_sgbc, profile_index, sgbc_media)
          type(SGGFDTDINFO_t), intent(INOUT) :: sgg
          type(media_matrices_t), intent(inout) :: media
          type(ConformalMedia_t), intent(in) :: conformal_media
@@ -5945,6 +6042,9 @@ contains
          logical, dimension(:), allocatable :: accept_edge
          integer(kind=4), intent(in) :: type
          logical, intent(in) :: is_sgbc
+         integer(kind=4), intent(in) :: profile_index
+         integer(kind=4), dimension(:), allocatable, intent(in) :: sgbc_media
+
          integer :: j, k, existing_edge_media, accepted_edges, next_edge
          integer(kind=4) :: direction
          real, dimension(3) :: normal
@@ -5959,7 +6059,6 @@ contains
             if (conformal_media%edge_media(j)%ratio /= 0) then
             ! if (conformal_media%edge_media(j)%ratio /= 0 .or. conformal_media%edge_media(j)%is_two_sided) then
                edge_media = num_media + minloc(abs(edge_ratios - conformal_media%edge_media(j)%ratio),1)
-               ! edge_media = num_media + findloc(edge_ratios, conformal_media%edge_media(j)%ratio,1)
                sgg%Med(edge_media)%Is%ConformalPEC = .not. is_sgbc
                sgg%Med(edge_media)%Is%ConformalSGBC = is_sgbc
                sgg%Med(edge_media)%Is%Needed = .TRUE.
@@ -5979,7 +6078,26 @@ contains
                sgg%Med(edge_media)%Mur = this%mats%mats(1)%mu / Mu0
                sgg%Med(edge_media)%SigmaM = this%mats%mats(1)%sigmam
             else
-               edge_media = 0
+               if (is_sgbc) then 
+                  ! edge_media = num_media + findloc(sgbc_media, j)
+                  ! sgg%Med(edge_media)%Is%ConformalPEC = .false.
+                  ! sgg%Med(edge_media)%Is%ConformalSGBC = .false.
+                  ! sgg%Med(edge_media)%Is%SGBC = .false.
+                  ! sgg%Med(edge_media)%Is%Needed = .true.
+                  ! sgg%Med(edge_media)%Is%Lossy = .true.
+
+                  ! if (type == isVolume) sgg%Med(edge_media)%Is%Volume = .TRUE.
+                  ! if (type == isSurface) sgg%Med(edge_media)%Is%Surface = .TRUE.
+
+                  ! sgg%Med(edge_media)%Priority = prior_CS
+
+                  ! sgg%Med(edge_media)%Epr = (this%mats%mats(1)%eps / conformal_media%edge_media(j)%ratio ) / Eps0
+                  ! sgg%Med(edge_media)%Sigma = this%mats%mats(1)%sigma
+                  ! sgg%Med(edge_media)%Mur = this%mats%mats(1)%mu / Mu0
+                  ! sgg%Med(edge_media)%SigmaM = this%mats%mats(1)%sigmam
+               else
+                  edge_media = 0
+               end if
             end if
             previous_edges = 0
             if (allocated(sgg%Med(edge_media)%ConformalEdge)) previous_edges = ubound(sgg%Med(edge_media)%ConformalEdge, 1)
