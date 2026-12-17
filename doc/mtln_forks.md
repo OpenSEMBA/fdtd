@@ -20,7 +20,7 @@ Each fork gets one of these actions:
 | Action | Meaning |
 | --- | --- |
 | Done (step N) | Already changed in #552 step N |
-| Step 3: change | The solver must choose by flavor at run time |
+| Step 3: change | The solver must choose by flavor at run time (all done in step 3) |
 | Step 3: safe | Works unchanged with `holland`, because the MTLN data is empty |
 | Keep | Only declares MTLN types or modules; removed with the macro |
 | Step 4 / Step 5 | Changed by the test or CI step of #552 |
@@ -61,10 +61,10 @@ removed them. Step 2 added `validateWireFlavor`, which has no fork.
 | `:123` | `mtln_parsed` field of the solver | Keep |
 | `:162`, `:316` | `launch_mtln_simulation` (MTLN-only problem) | Keep |
 | `:638` | Initializes MTLN observation if there are MTLN bundles | Step 3: safe (no bundles with `holland`) |
-| `:1219` | Wire initialization: `InitWires_mtln` when ON, else Holland, Berenger or slanted | Step 3: change |
-| `:1332` | Text of the unstable-dt message | Step 3: change |
+| `:1219` | Wire initialization: `InitWires_mtln` when ON, else Holland, Berenger or slanted | Done (step 3): `InitWires_mtln` only for `mtln`; the Holland, Berenger and slanted branches no longer sit in `#else` |
+| `:1332` | Text of the unstable-dt message | Done (step 3): text chosen by flavor |
 | `:2104` | Updates MTLN observation if it was initialized | Step 3: safe |
-| `:3006` | `solver_advanceWiresE`: `AdvanceWiresE_mtln` when ON, else Holland, Berenger or slanted | Step 3: change |
+| `:3006` | `solver_advanceWiresE`: `AdvanceWiresE_mtln` when ON, else Holland, Berenger or slanted | Done (step 3): `AdvanceWiresE_mtln` only for `mtln` |
 | `:3151` | Closes MTLN observation if it was initialized | Step 3: safe |
 
 These Holland paths have no fork: they already test `wiresflavor` at run time.
@@ -84,18 +84,19 @@ and `transition` flavors are ever compiled.
 | Location | What the fork does | Action |
 | --- | --- | --- |
 | `:55` | `mtln_parsed` field | Keep |
-| `:301` | Rejects `.nfde` input when ON (private builds only) | Step 3: change (reject only for `mtln`) |
+| `:301` | Rejects `.nfde` input when ON (private builds only) | Done (step 3): fork removed; `.nfde` inputs have no flavor and always use Holland |
 | `:341` | Launches an MTLN-only problem when `mtlnProblem` is true | Step 3: safe (step 2 rejects `mtlnProblem` with `holland`) |
 | `:389`, `:405` | Copies the final time step into `mtln_parsed` | Step 3: safe |
-| `:505` | Prints "Wire model: MTLN wires", or the Holland details when OFF | Step 3: change |
+| `:505` | Prints "Wire model: MTLN wires", or the Holland details when OFF | Done (step 3): chosen by flavor |
 | `:729`, `:816` | Hands the parsed MTLN data to the solver | Step 3: safe (empty data) |
-| `:863` | Rejects `.nfde` input when ON (MPI builds) | Step 3: change (reject only for `mtln`) |
+| `:863` | Rejects `.nfde` input when ON (MPI builds) | Done (step 3): fork removed, as `:301` |
 | `:1119` | Copies `mtln_parsed` into the solver | Step 3: safe |
 
-Step 3 also adds code with no fork: after `data_loader`, the JSON flavor is
-copied into `this%l%wiresflavor`, so that the `-wiresflavor` switch read by
-`interpreta` can override it. How the switch and the JSON combine is still open
-(see the #552 plan, step 3).
+Step 3 also adds code with no fork. After `data_loader`, a `.json` input with
+`wireFlavor` `mtln` sets `this%l%wiresflavor = 'mtln'`; with `holland` the
+default `holland` of `default_flags` is kept. Only the JSON chooses MTLN or
+Holland: `interpreta` stops with a fatal error when `-wiresflavor` is given
+for an `mtln` input, and otherwise lets the switch pick the Holland variant.
 
 ## Output
 
@@ -103,7 +104,7 @@ copied into `this%l%wiresflavor`, so that the `-wiresflavor` switch read by
 | --- | --- | --- |
 | `src_output/output.F90:29` | `use` of the MTLN solver | Keep |
 | `src_output/output.F90:184` | `thereAreMtlnObservations` flag | Keep |
-| `src_output/output.F90:218` | Looks for MTLN probes; warns "mtln solver has not bundles allocated" when there are none | Step 3: change (run only for `mtln`, so Holland runs get no false warning) |
+| `src_output/output.F90:218` | Looks for MTLN probes; warns "mtln solver has not bundles allocated" when there are none | Done (step 3): runs only for `mtln`, so Holland runs get no false warning |
 | `src_output/output.F90:430` | Adds MTLN probes to the observation flag | Step 3: safe |
 | `src_output/output.F90:967`, `:1090` | Counts memory of MTLN probe buffers | Step 3: safe (checks `allocated(bundles)`) |
 | `src_output/output.F90:1257`, `:1273` | Deletes MTLN probe output files | Step 3: safe (checks `allocated(bundles)`) |
@@ -178,7 +179,7 @@ wrapper finds an OFF build directory. Both keep working on an ON build.
 | Action | Count |
 | --- | --- |
 | Done in steps 1 and 2 | 1 remaining fork (`smbjson.F90:203`), 3 removed |
-| Step 3: change | 7 (`timestepping.F90` 1219, 1332, 3006; `semba_fdtd.F90` 301, 505, 863; `output.F90` 218) |
+| Done in step 3 | 7 (`timestepping.F90` 1219, 1332, 3006; `semba_fdtd.F90` 301, 505, 863; `output.F90` 218); 2 of them removed |
 | Step 3: safe | 22 |
 | Step 4 | 2 native test forks, 17 Python marker uses |
 | Step 5 | CI matrices, presets, `.vscode` tasks |

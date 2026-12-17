@@ -660,6 +660,11 @@ contains
                i = i + 1
                call getcommandargument(l%chaininput, i, f, l%length, statuse, binaryPath)
                l%opcionespararesumeo = trim(adjustl(l%opcionespararesumeo))//' '//trim(adjustl(l%chain))//' '//trim(adjustl(f))
+               ! The input's general.wireFlavor chooses MTLN or Holland; this switch only picks a Holland variant
+               if (trim(adjustl(l%wiresflavor)) == 'mtln') then
+                  call log_msg(LOG_FATAL, 'MAIN', '-wiresflavor '//trim(adjustl(f))// &
+                     ' needs general.wireFlavor "holland" in the input'); statuse = -1
+               end if
                read (f, '(a)', ERR=3621) l%wiresflavor
                if (trim(adjustl(l%wiresflavor(1:1))) == 'g') l%wiresflavor = 'slanted'
                select case (trim(adjustl(l%wiresflavor)))
