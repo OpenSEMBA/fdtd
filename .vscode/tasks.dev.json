@@ -69,12 +69,14 @@
     },
     {
       "label": "CMake: configure Debug no-MTLN",
+      "detail": "Deprecated: OFF builds are unsupported (#552)",
       "type": "shell",
       "command": "cmake --fresh --preset dbg-nomtln",
       "problemMatcher": []
     },
     {
       "label": "CMake: build Debug no-MTLN",
+      "detail": "Deprecated: OFF builds are unsupported (#552)",
       "type": "shell",
       "command": "cmake --build --preset dbg-nomtln",
       "dependsOn": ["CMake: configure Debug no-MTLN"],

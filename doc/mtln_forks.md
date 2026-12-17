@@ -133,10 +133,10 @@ for an `mtln` input, and otherwise lets the switch pick the Holland variant.
 | Location | What the fork does | Action |
 | --- | --- | --- |
 | `test/fdtd_tests.cpp:7` | Includes the MTLN test suite | Keep |
-| `test/smbjson/smbjson_tests.h:106` | MTLN parser tests when ON; `read_holland1981` only when OFF | Done (step 4): `read_holland1981` runs on ON with `holland1981_hollandFlavor.fdtd.json`; the `#else` is gone |
+| `test/smbjson/smbjson_tests.h:106` | MTLN parser tests when ON; `read_holland1981` only when OFF | Done (step 4): `read_holland1981` runs on ON with `holland1981_hollandFlavor.fdtd.json`; the `#else` is gone. Step 5 moved `read_wireFlavor_default_mtln` into the ON-only block, because an OFF build stops on an `mtln` input |
 | `test/smbjson/smbjson_testingTools.F90:3`, `:66`, `:85` | Compares MTLN data and builds MTLN test cables | Keep |
 | `test/smbjson/test_read_nodal_source_resistance.F90:26`, `:72` | Checks the parsed MTLN cable | Keep |
-| `test/smbjson/test_read_wire_probe_defaults.F90:18` | Checks wire probes in MTLN when ON, in Holland when OFF | Done (step 4): both checked on ON, the classic probe with `wireProbeDefaults_hollandFlavor.fdtd.json`; fork removed |
+| `test/smbjson/test_read_wire_probe_defaults.F90:18` | Checks wire probes in MTLN when ON, in Holland when OFF | Done (step 4): both checked on ON, the classic probe with `wireProbeDefaults_hollandFlavor.fdtd.json`. Step 5 put back `#ifdef CompileWithMTLN` around the MTLN check only, so the deprecated OFF presets still build `fdtd_tests` |
 | `test/unit/rotate/rotate_tests.h:21`, `:43` | MTLN rotation test | Keep |
 
 ## Build
@@ -150,7 +150,7 @@ for an `mtln` input, and otherwise lets the switch pick the Holland variant.
 | `test/CMakeLists.txt:9` | Builds the MTLN tests | Keep |
 | `test/smbjson/CMakeLists.txt:27` | Adds the MTLN parser tests | Keep |
 | `test/unit/rotate/CMakeLists.txt:25` | Adds the MTLN rotation test | Keep |
-| `CMakePresets.json` | `dbg-nomtln`, `rls-nomtln` and `intel-rls-nomtln` presets | Step 5 (mark deprecated) |
+| `CMakePresets.json` | `dbg-nomtln`, `rls-nomtln` and `intel-rls-nomtln` presets | Done (step 5): `displayName` says they are deprecated |
 
 ## Python tests
 
@@ -170,9 +170,9 @@ wrapper finds an OFF build directory. Both keep working on an ON build.
 
 | Location | What it does | Action |
 | --- | --- | --- |
-| `.github/workflows/ubuntu.yml`, `windows.yml` | Build matrix `mtln: ["ON", "OFF"]` | Step 5 (remove `OFF`) |
+| `.github/workflows/ubuntu.yml`, `windows.yml` | Build matrix `mtln: ["ON", "OFF"]` | Done (step 5): `mtln: ["ON"]` |
 | `.github/workflows/automatic-release-*.yml` | Build matrix `mtln: ["ON"]` | Keep |
-| `.vscode/tasks.json`, `.vscode/tasks.dev.json` | "CMake: configure/build Debug no-MTLN" tasks | Step 5 (mark deprecated) |
+| `.vscode/tasks.json`, `.vscode/tasks.dev.json` | "CMake: configure/build Debug no-MTLN" tasks | Done (step 5): `detail` says they are deprecated |
 
 ## Summary
 
@@ -182,5 +182,5 @@ wrapper finds an OFF build directory. Both keep working on an ON build.
 | Done in step 3 | 7 (`timestepping.F90` 1219, 1332, 3006; `semba_fdtd.F90` 301, 505, 863; `output.F90` 218); 2 of them removed |
 | Step 3: safe | 22 |
 | Done in step 4 | 2 native test forks, 17 Python marker uses (marker deleted) |
-| Step 5 | CI matrices, presets, `.vscode` tasks |
+| Done in step 5 | CI matrices, presets, `.vscode` tasks; 1 native test fork put back, 1 test moved to the ON-only block |
 | Keep until the macro is removed | the rest: type declarations, `use` statements, MTLN-only code and tests, CMake |

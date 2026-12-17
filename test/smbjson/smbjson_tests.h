@@ -120,9 +120,9 @@ TEST(smbjson, read_mtln)                 { EXPECT_EQ(0, test_read_mtln()); }
 TEST(smbjson, read_large_airplane_mtln)  { EXPECT_EQ(0, test_read_large_airplane_mtln()); }
 TEST(smbjson, read_unshielded_multiwires_multipolar_expansion) {
                                            EXPECT_EQ(0,  test_read_unshielded_multiwires_multipolar_expansion()); }
+TEST(smbjson, read_wireFlavor_default_mtln) { EXPECT_EQ(0, test_read_wire_flavor_default()); }
 #endif
 TEST(smbjson, read_holland1981)             { EXPECT_EQ(0, test_read_holland1981()); }
-TEST(smbjson, read_wireFlavor_default_mtln) { EXPECT_EQ(0, test_read_wire_flavor_default()); }
 TEST(smbjson, read_wireFlavor_holland_valid) { EXPECT_EQ(0, test_read_wire_flavor_holland_valid()); }
 TEST(smbjson, read_wireFlavor_holland_rejects_mtlnProblem) {
                                            EXPECT_EQ(0, test_read_wire_flavor_holland_rejects_mtln_problem()); }
