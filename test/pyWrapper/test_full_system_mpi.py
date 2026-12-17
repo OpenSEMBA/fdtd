@@ -419,6 +419,9 @@ def _run_bulk_case(input_path: Path, folder: Path, probe_names, mpi_command=None
 
 
 def _assert_bulk_outputs_match_serial(serial, parallel):
+    # Intel single-precision builds (-fp-model fast=2) reorder arithmetic
+    # differently per subdomain, so MPI and serial runs differ by up to
+    # ~7e-5 of the peak. Real decomposition errors are of order the peak.
     for name, expected in serial.items():
         got = parallel[name]
         np.testing.assert_allclose(
@@ -427,7 +430,7 @@ def _assert_bulk_outputs_match_serial(serial, parallel):
         assert_allclose_to_peak(
             got["current"].to_numpy(),
             expected["current"].to_numpy(),
-            peak_tolerance=1e-5,
+            peak_tolerance=2e-4,
             err_msg=name,
         )
 
