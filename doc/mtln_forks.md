@@ -133,10 +133,10 @@ for an `mtln` input, and otherwise lets the switch pick the Holland variant.
 | Location | What the fork does | Action |
 | --- | --- | --- |
 | `test/fdtd_tests.cpp:7` | Includes the MTLN test suite | Keep |
-| `test/smbjson/smbjson_tests.h:106` | MTLN parser tests when ON; `read_holland1981` only when OFF | Step 4 (run `read_holland1981` on ON with `wireFlavor = "holland"`) |
+| `test/smbjson/smbjson_tests.h:106` | MTLN parser tests when ON; `read_holland1981` only when OFF | Done (step 4): `read_holland1981` runs on ON with `holland1981_hollandFlavor.fdtd.json`; the `#else` is gone |
 | `test/smbjson/smbjson_testingTools.F90:3`, `:66`, `:85` | Compares MTLN data and builds MTLN test cables | Keep |
 | `test/smbjson/test_read_nodal_source_resistance.F90:26`, `:72` | Checks the parsed MTLN cable | Keep |
-| `test/smbjson/test_read_wire_probe_defaults.F90:18` | Checks wire probes in MTLN when ON, in Holland when OFF | Step 4 (check both on ON) |
+| `test/smbjson/test_read_wire_probe_defaults.F90:18` | Checks wire probes in MTLN when ON, in Holland when OFF | Done (step 4): both checked on ON, the classic probe with `wireProbeDefaults_hollandFlavor.fdtd.json`; fork removed |
 | `test/unit/rotate/rotate_tests.h:21`, `:43` | MTLN rotation test | Keep |
 
 ## Build
@@ -159,7 +159,7 @@ through `test/utils/build_resolver.py`.
 
 | Marker | Meaning | Uses | Action |
 | --- | --- | --- | --- |
-| `mtln_skip` | Skip when MTLN is ON (Holland-only tests) | 17: `test_integration.py` 12, `test_full_system.py` 4, `test_wire_probe_e2e.py` 1 | Step 4 (run on ON with `wireFlavor = "holland"`) |
+| `mtln_skip` | Skip when MTLN is ON (Holland-only tests) | 17: `test_integration.py` 12, `test_full_system.py` 4, `test_wire_probe_e2e.py` 1 | Done (step 4): the tests set `wireFlavor = "holland"`; the marker is deleted |
 | `no_mtln_skip` | Skip when MTLN is OFF (MTLN-only tests) | 34 in 7 files | Keep (never skips on an ON build) |
 
 `test/e2e/input/test_empty_excitation_files_e2e.py:20` defines its own
@@ -181,6 +181,6 @@ wrapper finds an OFF build directory. Both keep working on an ON build.
 | Done in steps 1 and 2 | 1 remaining fork (`smbjson.F90:203`), 3 removed |
 | Done in step 3 | 7 (`timestepping.F90` 1219, 1332, 3006; `semba_fdtd.F90` 301, 505, 863; `output.F90` 218); 2 of them removed |
 | Step 3: safe | 22 |
-| Step 4 | 2 native test forks, 17 Python marker uses |
+| Done in step 4 | 2 native test forks, 17 Python marker uses (marker deleted) |
 | Step 5 | CI matrices, presets, `.vscode` tasks |
 | Keep until the macro is removed | the rest: type declarations, `use` statements, MTLN-only code and tests, CMake |
