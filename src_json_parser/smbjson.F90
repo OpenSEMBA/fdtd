@@ -219,6 +219,7 @@ contains
       subroutine addCoordinates(mesh)
           type(mesh_t), intent(inout) :: mesh
           type(json_value), pointer :: jcs, jc
+          type(json_value_ptr_t), dimension(:), allocatable :: children
           integer :: id, i
           real, dimension(:), allocatable :: pos
           type(coordinate_t) :: c
@@ -229,8 +230,9 @@ contains
           if (found) then
              numberOfCoordinates = this%core%count(jcs)
              call res%allocateCoordinates(100*numberOfCoordinates)
+             children = getChildren(this%core, jcs)
              do i = 1, numberOfCoordinates
-                call this%core%get_child(jcs, i, jc)
+                jc => children(i)%p
                 id = this%getIntAt(jc, J_ID)
                 pos = this%getRealsAt(jc, J_COORDINATE_POS)
                 c%position = pos
@@ -243,6 +245,7 @@ contains
          type(mesh_t), intent(inout) :: mesh
          character(len=:), allocatable :: elementType
          type(json_value), pointer :: jes, je
+         type(json_value_ptr_t), dimension(:), allocatable :: children
          integer :: id, i
          type(node_t) :: node
          type(polyline_t) :: polyline
@@ -255,8 +258,9 @@ contains
          call res%allocateElements(100*numberOfElements)
 
          if (found) then
+            children = getChildren(this%core, jes)
             do i = 1, numberOfElements
-               call this%core%get_child(jes, i, je)
+               je => children(i)%p
                id = this%getIntAt(je, J_ID)
                elementType = this%getStrAt(je, J_TYPE)
                select case (elementType)
@@ -290,6 +294,7 @@ contains
          type(cell_interval_t), dimension(:), allocatable :: res
 
          type(json_value), pointer :: intervalsPlace, interval
+         type(json_value_ptr_t), dimension(:), allocatable :: children
          integer :: i, nIntervals
          real, dimension(:), allocatable :: cellStart, cellEnd
          logical :: containsInterval
@@ -301,8 +306,9 @@ contains
          end if
          nIntervals = this%core%count(intervalsPlace)
          allocate(res(nIntervals))
+         children = getChildren(this%core, intervalsPlace)
          do i = 1, nIntervals
-            call this%core%get_child(intervalsPlace, i, interval)
+            interval => children(i)%p
             cellStart = this%getRealsAt(interval, '(1)')
             cellEnd = this%getRealsAt(interval, '(2)')
             res(i)%startNode%cell = cellStart(1:3)
@@ -317,6 +323,7 @@ contains
          type(triangle_t), dimension(:), allocatable :: res
 
          type(json_value), pointer :: triangles, triangle_ptr
+         type(json_value_ptr_t), dimension(:), allocatable :: children
          integer, dimension(:), allocatable :: triangle
          integer :: i, j, nTriangles
          character(len=256) :: message
@@ -329,8 +336,9 @@ contains
          end if
          nTriangles = this%core%count(triangles)
          allocate(res(nTriangles))
+         children = getChildren(this%core, triangles)
          do i = 1, nTriangles
-            call this%core%get_child(triangles, i, triangle_ptr)
+            triangle_ptr => children(i)%p
             call this%core%get(triangle_ptr, triangle)
             if (.not. allocated(triangle)) then
                write(message, '(A,I0,A,I0,A)') 'Conformal element ', elementId, &
@@ -359,6 +367,7 @@ contains
          logical, intent(out) :: found
 
          type(json_value), pointer :: jcs, jc
+         type(json_value_ptr_t), dimension(:), allocatable :: children
          integer :: id, i, nCoordinates
          real, dimension(:), allocatable :: pos
          type(coordinate_t) :: c
@@ -375,8 +384,9 @@ contains
          end if
 
          call coordinates%allocate(100*nCoordinates)
+         children = getChildren(this%core, jcs)
          do i = 1, nCoordinates
-            call this%core%get_child(jcs, i, jc)
+            jc => children(i)%p
             id = this%getIntAt(jc, J_ID)
             if (coordinates%check(id) == 0) then
                write(message, '(A,I0,A,I0,A)') 'Conformal element ', elementId, &
@@ -459,6 +469,7 @@ contains
          type(triangle_t), dimension(:), allocatable, intent(inout) :: triangles
 
          type(json_value), pointer :: intervalsPlace, interval
+         type(json_value_ptr_t), dimension(:), allocatable :: children
          real, dimension(:), allocatable :: ini, fin
          real, dimension(3) :: delta
          integer :: i, j, k, nIntervals, nStructured, varying, normal, first, second
@@ -481,8 +492,9 @@ contains
             end do
          end do
          generatedId = minId - 1
+         children = getChildren(this%core, intervalsPlace)
          do i = 1, nIntervals
-            call this%core%get_child(intervalsPlace, i, interval)
+            interval => children(i)%p
             ini = this%getRealsAt(interval, '(1)')
             fin = this%getRealsAt(interval, '(2)')
             delta = fin(1:3) - ini(1:3)
@@ -905,6 +917,7 @@ contains
    contains
       subroutine validateConformalMaterialAssociations()
          type(json_value), pointer :: allAssociations, association
+         type(json_value_ptr_t), dimension(:), allocatable :: associations
          type(materialAssociation_t) :: materialAssociation
          type(json_value_ptr_t) :: element, material
          integer :: associationIndex, elementIndex
@@ -912,8 +925,9 @@ contains
 
          call this%core%get(this%root, J_MATERIAL_ASSOCIATIONS, allAssociations, found=associationsFound)
          if (.not. associationsFound) return
-         do associationIndex = 1, this%core%count(allAssociations)
-            call this%core%get_child(allAssociations, associationIndex, association)
+         associations = getChildren(this%core, allAssociations)
+         do associationIndex = 1, size(associations)
+            association => associations(associationIndex)%p
             materialAssociation = this%parseMaterialAssociation(association)
             material = this%matTable%getId(materialAssociation%materialId)
             do elementIndex = 1, size(materialAssociation%elementIds)
@@ -2508,6 +2522,7 @@ contains
       logical function touchesConductor(point)
          real, dimension(3), intent(in) :: point
          type(json_value), pointer :: allMatAss, mAPtr
+         type(json_value_ptr_t), dimension(:), allocatable :: mAPtrs
          type(json_value_ptr_t) :: mat
          type(materialAssociation_t) :: mA
          character(len=:), allocatable :: matType
@@ -2517,8 +2532,9 @@ contains
          touchesConductor = .false.
          call this%core%get(this%root, J_MATERIAL_ASSOCIATIONS, allMatAss, found)
          if (.not. found) return
-         do i = 1, this%core%count(allMatAss)
-            call this%core%get_child(allMatAss, i, mAPtr)
+         mAPtrs = getChildren(this%core, allMatAss)
+         do i = 1, size(mAPtrs)
+            mAPtr => mAPtrs(i)%p
             mA = this%parseMaterialAssociation(mAPtr)
             mat = this%matTable%getId(mA%materialId)
             matType = this%getStrAt(mat%p, J_TYPE)
@@ -3454,6 +3470,7 @@ contains
       character(len=*), intent(in), optional :: elementLabels(:)
 
       type(json_value), pointer :: mAPtr
+      type(json_value_ptr_t), dimension(:), allocatable :: mAPtrs
       integer :: i, j, k, e
       integer :: nMaterials
       logical :: found
@@ -3462,10 +3479,11 @@ contains
          allocate(res(0))
          return
       end if
+      mAPtrs = getChildren(this%core, allMatAss)
 
       nMaterials = 0
-      do i = 1, this%core%count(allMatAss)
-         call this%core%get_child(allMatAss, i, mAPtr)
+      do i = 1, size(mAPtrs)
+         mAPtr => mAPtrs(i)%p
          do j = 1, size(materialTypes)
             if (isAssociatedWithMaterial(mAPtr, trim(materialTypes(j)))) then
                if (present(elementLabels)) then
@@ -3479,8 +3497,8 @@ contains
 
       allocate(res(nMaterials))
       j = 1
-      do i = 1, this%core%count(allMatAss)
-         call this%core%get_child(allMatAss, i, mAPtr)
+      do i = 1, size(mAPtrs)
+         mAPtr => mAPtrs(i)%p
          do k = 1, size(materialTypes)
             if (isAssociatedWithMaterial(mAPtr, trim(materialTypes(k)))) then
                if (present(elementLabels)) then
@@ -4856,15 +4874,18 @@ contains
       type(json_value_ptr_t), allocatable :: res(:)
       character(kind=JSON_CK, len=*) :: key, scalarValue
       type(json_value), pointer :: place, src
+      type(json_value_ptr_t), dimension(:), allocatable :: children
       character(kind=JSON_CK, len=:), allocatable :: typeStr
       integer :: i, j, n
       logical :: found
       character(len=BUFSIZE) :: errorMsg
 
+      children = getChildren(this%core, place)
+
       ! Precounting.
       n = 0
-      do i = 1, this%core%count(place)
-         call this%core%get_child(place, i, src)
+      do i = 1, size(children)
+         src => children(i)%p
          typeStr = this%getStrAt(src, key, found)
          call this%core%get(src, key, typeStr, found)
          if(.not. found) then
@@ -4878,8 +4899,8 @@ contains
 
       allocate(res(n))
       j = 1
-      do i = 1, this%core%count(place)
-         call this%core%get_child(place, i, src)
+      do i = 1, size(children)
+         src => children(i)%p
          typeStr = this%getStrAt(src, key, found)
          if(found .and. typeStr == scalarValue) then
             res(j)%p => src

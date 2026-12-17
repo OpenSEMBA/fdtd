@@ -4,7 +4,7 @@ module idchildtable_m
    use json_module
    use smbjson_labels_m, only: J_ID
    use fhash, only: fhash_tbl_t, key=>fhash_key
-   use parser_tools_m, only: json_value_ptr_t
+   use parser_tools_m, only: json_value_ptr_t, getChildren
 
    type :: IdChildTable_t
       private
@@ -27,6 +27,7 @@ contains
       character(len=*), intent(in) :: path
       type(IdChildTable_t) :: res
       type(json_value), pointer :: jentries, jentry
+      type(json_value_ptr_t), dimension(:), allocatable :: entries
       integer :: id
       integer :: i
       logical :: found
@@ -36,8 +37,9 @@ contains
       if (.not. found) return
       numberOfEntries = core%count(jentries)
       call res%idToChilds%allocate(13*numberOfEntries)
+      entries = getChildren(core, jentries)
       do i = 1, numberOfEntries
-         call core%get_child(jentries, i, jentry)
+         jentry => entries(i)%p
          call core%get(jentry, J_ID, id)
          call res%idToChilds%set(key(id), json_value_ptr_t(jentry))
       end do
