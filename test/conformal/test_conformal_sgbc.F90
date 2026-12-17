@@ -117,3 +117,53 @@ integer function test_conformal_sgbc_rejects_unsplit_geometry() bind(C) result(e
    if (.not. isFatalError()) err = err+1
    call resetFatalError()
 end function test_conformal_sgbc_rejects_unsplit_geometry
+
+integer function test_conformal_sgbc_strip_closes_pec_split() bind(C) result(err)
+   use conformal_media_m, only: closeSplitEdgesUnderStrip
+   use FDETYPES_m, only: edge_t, RKIND, EDGE_Y, EDGE_Z
+   implicit none
+   ! A conformal PEC plate at z = 116.25 splits the vertical edges of its cells.
+   real(kind=RKIND), dimension(2), parameter :: BELOW_PLATE = [116.0_RKIND, 116.25_RKIND]
+   type(edge_t), dimension(4) :: plate_edges
+   type(edge_t) :: strip
+
+   err = 0
+   plate_edges(1) = splitEdge([22, 8, 116], EDGE_Z)
+   plate_edges(2) = splitEdge([22, 9, 116], EDGE_Z)
+   plate_edges(3) = splitEdge([23, 8, 116], EDGE_Z)
+   plate_edges(4) = splitEdge([22, 8, 116], EDGE_Y)
+
+   ! A sheet reaches the plate through a grid-aligned strip along the first edge.
+   strip%cell = [22, 8, 116]
+   strip%direction = EDGE_Z
+   strip%ratio = 0.75_RKIND
+   strip%is_two_sided = .false.
+   strip%material_coords = BELOW_PLATE
+   call closeSplitEdgesUnderStrip(plate_edges, strip)
+   if (plate_edges(1)%is_two_sided) err = err+1
+   if (.not. all(plate_edges(2:4)%is_two_sided)) err = err+1
+
+   ! A sheet cutting the edge where the plate does shares the split.
+   plate_edges(1)%is_two_sided = .true.
+   strip%is_two_sided = .true.
+   call closeSplitEdgesUnderStrip(plate_edges, strip)
+   if (.not. plate_edges(1)%is_two_sided) err = err+1
+
+   ! A strip ending below the plate leaves a gap, so the split stays.
+   strip%is_two_sided = .false.
+   strip%ratio = 0.875_RKIND
+   strip%material_coords = [116.0_RKIND, 116.125_RKIND]
+   call closeSplitEdgesUnderStrip(plate_edges, strip)
+   if (.not. plate_edges(1)%is_two_sided) err = err+1
+contains
+   function splitEdge(cell, direction) result(res)
+      integer(kind=4), dimension(3), intent(in) :: cell
+      integer(kind=4), intent(in) :: direction
+      type(edge_t) :: res
+      res%cell = cell
+      res%direction = direction
+      res%ratio = 0.75_RKIND
+      res%is_two_sided = .true.
+      res%material_coords = BELOW_PLATE
+   end function splitEdge
+end function test_conformal_sgbc_strip_closes_pec_split

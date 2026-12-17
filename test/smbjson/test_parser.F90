@@ -243,6 +243,28 @@ integer function test_parser_reject_conformal_nonpec_material() bind(C) result(e
    call resetFatalError()
 end function
 
+integer function test_parser_read_conformal_pec_surfaces() bind(C) result(err)
+   use smbjson_m
+   use smbjson_testingTools_m
+   use Report_m, only: isFatalError, resetFatalError
+   implicit none
+
+   type(parser_t) :: parser
+   type(Parseador_t) :: problem
+
+   err = 0
+   call resetFatalError()
+   parser = parser_t(PATH_TO_TEST_DATA//INPUT_EXAMPLES//'conformal_two_pec_surfaces.fdtd.json')
+   problem = parser%readProblemDescription()
+   if (isFatalError()) err = err+1
+   if (.not. associated(problem%conformalRegs%surfaces)) then
+      err = err+1
+      return
+   end if
+   ! Every surface is validated and kept, not only the first one.
+   if (size(problem%conformalRegs%surfaces) /= 2) err = err+1
+end function
+
 integer function test_parser_read_conformal_sgbc_material() bind(C) result(err)
    use smbjson_m
    use smbjson_testingTools_m

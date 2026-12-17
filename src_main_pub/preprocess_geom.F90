@@ -6008,6 +6008,13 @@ contains
                      end select
                      ! An SGBC sheet only claims an edge that no higher-priority medium owns.
                      accept_edge(k) = sgg%Med(existing_edge_media)%Priority <= prior_CS
+                     ! A strip of the sheet still closes the split of a conformal PEC
+                     ! edge it covers, otherwise the junction stays open.
+                     if (.not. accept_edge(k) .and. sgg%Med(existing_edge_media)%Is%ConformalPEC) then
+                        if (allocated(sgg%Med(existing_edge_media)%ConformalEdge)) &
+                           call closeSplitEdgesUnderStrip(sgg%Med(existing_edge_media)%ConformalEdge, &
+                                                          conformal_media%edge_media(j)%edges(k))
+                     end if
                   end if
                   if (accept_edge(k)) then
                      edge_key = [cell, direction]

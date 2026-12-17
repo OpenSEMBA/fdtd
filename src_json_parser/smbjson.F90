@@ -1064,6 +1064,7 @@ contains
          else
             validation_region%triangles = region%triangles
             validation_region%intervals = cell_intervals_to_intervals(region%intervals)
+            call validateRegion(validation_region, region%typename, tagName, is_valid, validation_message)
             if (is_valid) then 
                allocate(aux(size(regions) + 1))
                do i = 1, size(regions)

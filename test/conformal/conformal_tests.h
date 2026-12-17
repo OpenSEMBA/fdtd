@@ -48,6 +48,7 @@ extern "C" int test_conformal_sort_face_indices();
 // extern "C" int test_conformal_sgbc_layer_orientation();
 // extern "C" int test_conformal_sgbc_geometry_winding();
 // extern "C" int test_conformal_sgbc_rejects_unsplit_geometry();
+extern "C" int test_conformal_sgbc_strip_closes_pec_split();
 
 TEST(conformal, geometry_coord_position)   { EXPECT_EQ(0, test_geometry_coord_position()); }
 TEST(conformal, geometry_side_position)    { EXPECT_EQ(0, test_geometry_side_position()); }
@@ -91,6 +92,7 @@ TEST(conformal, conformal_edges_from_contour_inside)            { EXPECT_EQ(0, t
 // TEST(conformal, conformal_sgbc_layer_orientation)              { EXPECT_EQ(0, test_conformal_sgbc_layer_orientation()); }
 // TEST(conformal, conformal_sgbc_geometry_winding)               { EXPECT_EQ(0, test_conformal_sgbc_geometry_winding()); }
 // TEST(conformal, conformal_sgbc_rejects_unsplit_geometry)       { EXPECT_EQ(0, test_conformal_sgbc_rejects_unsplit_geometry()); }
+TEST(conformal, conformal_sgbc_strip_closes_pec_split)         { EXPECT_EQ(0, test_conformal_sgbc_strip_closes_pec_split()); }
 
 // TEST(conformal, conformal_pec_corner)        { EXPECT_EQ(0, test_conformal_pec_corner()); }
 // TEST(conformal, conformal_pec_media)        { EXPECT_EQ(0, test_conformal_pec_media()); }

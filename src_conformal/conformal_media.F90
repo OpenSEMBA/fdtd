@@ -1547,6 +1547,30 @@ contains
       if (second_fraction > TOPOLOGY_TOLERANCE) fraction = second_fraction
    end function edgeIntersectionFraction
 
+   ! A strip of an SGBC sheet lying along part of a Yee edge is mapped like the
+   ! PEC part of a partially covered edge: a short over the covered part. When
+   ! a conformal PEC surface splits that edge exactly where the strip ends, as
+   ! where a sheet reaches a mid-cell PEC plate through a grid-aligned strip,
+   ! the covered side of the split would stay a vacuum gap joining both sides
+   ! of the sheet. Dropping the split keeps only the uncovered part, as at the
+   ! junction of two PEC surfaces.
+   subroutine closeSplitEdgesUnderStrip(edges, strip)
+      type(edge_t), dimension(:), intent(inout) :: edges
+      type(edge_t), intent(in) :: strip
+      real(kind=RKIND), parameter :: COORD_TOLERANCE = 1.0e-4_RKIND
+      integer :: i
+
+      if (strip%is_two_sided) return
+      if (strip%ratio <= 0.0_RKIND .or. strip%ratio >= 1.0_RKIND) return
+      do i = 1, size(edges)
+         if (.not. edges(i)%is_two_sided) cycle
+         if (edges(i)%direction /= strip%direction) cycle
+         if (any(edges(i)%cell /= strip%cell)) cycle
+         if (any(abs(edges(i)%material_coords - strip%material_coords) > COORD_TOLERANCE)) cycle
+         edges(i)%is_two_sided = .false.
+      end do
+   end subroutine closeSplitEdgesUnderStrip
+
    subroutine addRatio(ratios, ratio)
       real(kind=rkind), dimension(:), allocatable, intent(inout) :: ratios
       real(kind=rkind), dimension(:), allocatable :: aux
