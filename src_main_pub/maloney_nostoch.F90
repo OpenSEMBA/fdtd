@@ -498,6 +498,14 @@ do k1=sgg%SINPMLSweep(IEX)%ZI,sgg%SINPMLSweep(IEX)%ZE
                   compo%med(0) =                     media%sggMiHy(i1,j1,k1-1)
                   compo%Correct_Hb=.true.
                   compo%Correct_Ha=.false.
+                case (ISlant)
+                  ! compo%transversalDeltaE    = 1.0_RKIND/IDze(k1)
+                  ! compo%transversalDeltaH    = 1.0_RKIND/IDzh(k1)
+                  ! compo%alignedlDeltaH        = 1.0_RKIND/IDYh(j1)
+                  compo%med(1) =                     merge(1, 0, (media%sggMiHy(i1,j1,k1) /=0 .and. media%sggMiHy(i1,j1,k1-1) /= 0))
+                  compo%med(0) =                     merge(1, 0, (media%sggMiHz(i1,j1,k1) /=0 .and. media%sggMiHz(i1,j1-1,k1) /= 0))
+                  compo%Correct_Hb=.true.
+                  compo%Correct_Ha=.false.
                 case DEFAULT
                   write(buff, *)    'Internal bug: In SGBCs. '
                   call log_msg(LOG_ERROR, 'SGBC', buff)
@@ -587,6 +595,14 @@ do k1=sgg%SINPMLSweep(IEX)%ZI,sgg%SINPMLSweep(IEX)%ZE
                   compo%med(0) =                  media%sggMiHz(i1-1,j1,k1)
                   compo%Correct_Ha=.false.
                   compo%Correct_Hb=.true.
+                case (ISlant)
+                  ! compo%transversalDeltaE = 1.0_RKIND/IDxe(i1)
+                  ! compo%transversalDeltaH = 1.0_RKIND/IDxh(i1)
+                  ! compo%alignedlDeltaH     = 1.0_RKIND/IDzh(k1)
+                  compo%med(1) =                     merge(1, 0, (media%sggMiHx(i1,j1,k1) /=0 .and. media%sggMiHx(i1,j1,k1-1) /= 0))
+                  compo%med(0) =                     merge(1, 0, (media%sggMiHz(i1,j1,k1) /=0 .and. media%sggMiHz(i1-1,j1,k1) /= 0))
+                  compo%Correct_Hb=.true.
+                  compo%Correct_Ha=.false.
                 case DEFAULT
                   write(buff, *)    'Internal bug: In SGBCs. '
                   call log_msg(LOG_ERROR, 'SGBC', buff)
@@ -675,6 +691,14 @@ do k1=sgg%SINPMLSweep(IEX)%ZI,sgg%SINPMLSweep(IEX)%ZE
                   compo%med(1) =                    media%sggMiHx(i1,j1  ,k1)
                   compo%med(0) =                    media%sggMiHx(i1,j1-1,k1)
                   compo%Correct_Ha=.false.
+                  compo%Correct_Hb=.true.
+                case (ISlant)
+                  ! compo%transversalDeltaE = 1.0_RKIND/IDyE(j1)
+                  ! compo%transversalDeltaH = 1.0_RKIND/IDyh(j1)
+                  ! compo%alignedlDeltaH     = 1.0_RKIND/IDxh(i1)
+                  compo%med(1) =                     merge(1, 0, (media%sggMiHx(i1,j1,k1) /=0 .and. media%sggMiHx(i1,j1-1,k1) /= 0))
+                  compo%med(0) =                     merge(1, 0, (media%sggMiHy(i1,j1,k1) /=0 .and. media%sggMiHy(i1-1,j1,k1) /= 0))
+                  compo%Correct_Ha=.true.
                   compo%Correct_Hb=.true.
                 case DEFAULT
                   write(buff, *)    'Internal bug: In SGBCs. '
@@ -888,19 +912,21 @@ subroutine calc_SGBCconstants(sgg,g,eps00,mu00,stochastic)
     do conta=1,malon%numnodes
       compo => malon%Nodes(conta) 
       if (compo%depth>0) then !one of those in the curl
-          if (compo%Correct_Ha) then
-             signo=+1.0_RKIND
-             g1eff_0=   compo%G1(0)  
-             g1eff_1=   compo%G1(1)   
-             g2eff_0=   signo *compo%G2a(0)  
-             g2eff_1=   signo *compo%G2a(1)
-          else if (compo%Correct_Hb) then
-             signo=-1.0_RKIND
-             g1eff_0=   compo%G1(0)  
-             g1eff_1=   compo%G1(1)   
-             g2eff_0=   signo *compo%G2b(0)  
-             g2eff_1=   signo *compo%G2b(1)
-          end if
+         if (compo%Correct_Ha .and. compo%Correct_Hb) then
+
+         else if (compo%Correct_Ha) then
+            signo=+1.0_RKIND
+            g1eff_0=   compo%G1(0)  
+            g1eff_1=   compo%G1(1)   
+            g2eff_0=   signo *compo%G2a(0)  
+            g2eff_1=   signo *compo%G2a(1)
+         else if (compo%Correct_Hb) then
+            signo=-1.0_RKIND
+            g1eff_0=   compo%G1(0)  
+            g1eff_1=   compo%G1(1)   
+            g2eff_0=   signo *compo%G2b(0)  
+            g2eff_1=   signo *compo%G2b(1)
+         end if
 !   
 !
           !
@@ -1051,7 +1077,14 @@ contains
          if (compo%depth>0) then
 !this only does something in the yee case.
             if (.not.compo%SGBCcrank)  then !yee
-               if (compo%Correct_Ha) then
+               if (compo%Correct_Ha .and. compo%Correct_Hb) then
+                  compo%E(compo%depth) = compo%G1(1) *compo%E(compo%depth) +  &
+                                       (compo%G2a(1) *(compo%Ha_Plus   - compo%Ha_Minu) - compo%G2b(1) *(compo%Hb_Plus   - compo%Hb_Minu  ) )
+
+                                       compo%E(-compo%depth) = compo%G1(0) *compo%E(-compo%depth) +  &
+                                          (compo%G2a(0) *(compo%Ha_Plus - compo%Ha_Minu  ) - compo%G2b(0) *(compo%Hb_Plus   - compo%Hb_Minu  ) )
+
+               else if (compo%Correct_Ha) then
 !!!!THE EXTREMES
 !!!!note THE filo_placaS ARE NOT CORRECTED WITH FDTD IN DISPERSIVE CASES. SO IT IS TO BE EXPECTED THAT IT IS UNSTABLE WITH DISPERSIVE SGBCYEEE
                   compo%E(compo%depth) = compo%G1(1) *compo%E(compo%depth) +  &
@@ -1082,7 +1115,16 @@ contains
             !compo%d(-compo%depth  )      = compo%E(-compo%depth  )
 !!post-jav 310116 boundaries 
 !!!!note these coefficients would not work well with magnetic materials because I do not take into account the gm1 (in jav's crank-nicolson) 
-            if (compo%Correct_Ha) then !!!compo%G2a(0) is equal to compo%rh1 !!!compo%G2a(1) is equal to compo%rhn
+            if (compo%Correct_Ha .and. compo%Correct_Hb) then
+               i=-compo%depth
+               compo%d(i) =    - compo%an * (compo%E_past(i-1)) + compo%rbn * compo%E_past(i) + &
+                                          (compo%G2a(1) *(compo%Ha_Plus   - compo%Ha_Minu) - compo%G2b(1) *(compo%Hb_Plus   - compo%Hb_Minu  ) )
+
+               i=-compo%depth
+               compo%d(i) =    - compo%c1 * (compo%E_past(i+1)) + compo%rb1 * compo%E_past(i) + &
+                                          (compo%G2a(0) *(compo%Ha_Plus - compo%Ha_Minu  ) - compo%G2b(0) *(compo%Hb_Plus   - compo%Hb_Minu  ) )
+
+            else if (compo%Correct_Ha) then !!!compo%G2a(0) is equal to compo%rh1 !!!compo%G2a(1) is equal to compo%rhn
                i=compo%depth
                compo%d(i) =    - compo%an * (compo%E_past(i-1)) + compo%rbn * compo%E_past(i) + &
                                           (compo%G2a(1) *(compo%Ha_Plus   - compo%Hyee_Right) - compo%G2b(1) *(compo%Hb_Plus   - compo%Hb_Minu  ) )
@@ -1181,7 +1223,13 @@ subroutine AdvanceSGBCH
    do conta=1,malon%numnodes
       compo => malon%Nodes(conta)
 !!!!note: it is a correction to what the main one does using the correct electric field
-      if (compo%Correct_Ha) then
+      if (compo%Correct_Ha .and. compo%Correct_Hb) then 
+         compo%Ha_Plus = compo%Ha_Plus +  compo%gm2_externo* (compo%Efield - compo%E(compo%depth))
+         compo%Ha_Minu = compo%Ha_Minu -  compo%gm2_externo* (compo%Efield - compo%E(-compo%depth))
+
+         compo%Hb_Plus = compo%Hb_Plus -  compo%gm2_externo* (compo%Efield - compo%E(compo%depth))
+         compo%Hb_Minu = compo%Hb_Minu +  compo%gm2_externo* (compo%Efield - compo%E(-compo%depth))
+      else if (compo%Correct_Ha) then
          compo%Ha_Plus = compo%Ha_Plus +  compo%gm2_externo* (compo%Efield - compo%E(compo%depth)) !I insist: it is a correction: the main one has added/removed Efield and must remove/add E of the corresponding extreme
          compo%Ha_Minu = compo%Ha_Minu -  compo%gm2_externo* (compo%Efield - compo%E(-compo%depth))
       else if (compo%Correct_Hb) then                                                       
@@ -1254,7 +1302,9 @@ subroutine calc_g1g2gm1gm2_compo(sgg,compo,eps00,mu00,SGBCDispersive)
 !!!!!first adjusts the g1 and g2 of the layer thickness edges !note in sgbcdispersive the constants kappa, beta, g3 are not used in the damn filo_placas. only in the interior
          call g1g2(sgg%dt,epsilonValue,sigma,g1,g2)
          compo%g1   (0)=g1 
-         if (compo%correct_ha) then
+         if (compo%correct_ha .and. compo%correct_hb) then 
+
+         else if (compo%correct_ha) then
              compo%g2a(0)= g2 / compo%transversaldeltah 
              compo%g2b(0)= g2 / compo%alignedldeltah
  !!!!the indices (1) are not used for the particular case depth=0
@@ -1334,7 +1384,9 @@ subroutine calc_g1g2gm1gm2_compo(sgg,compo,eps00,mu00,SGBCDispersive)
  !first adjusts the g1 AND G2      !I do not need gm1 or gm2 in the filo_placas
          call g1g2(sgg%dt,epsilonValue,sigma,g1,g2)
          compo%g1(i)=g1 
-         if (compo%Correct_Ha) then
+         if (compo%Correct_Ha .and. compo%Correct_Hb) then
+
+         else if (compo%Correct_Ha) then
              compo%G2a(i)= G2 / (0.5_RKIND * compo%transversalDeltaH + 0.5_RKIND*delta_entreEinterno_temp)
              compo%G2b(i)= G2 / compo%alignedlDeltaH
          else if (compo%Correct_Hb) then

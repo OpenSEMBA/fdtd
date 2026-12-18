@@ -162,7 +162,7 @@ module  FDETYPES_m
    !
    integer(kind=4), parameter  :: DOWN=1, UP=2,  LEFT=3, RIGHT=4, BACK=5, FRONT=6
    !
-   integer(kind=4),  parameter  :: IEX=1,IEY=2,IEZ=3,IHX=4,IHY=5,IHZ=6,CENTROIDE=8,NOTHING=666
+   integer(kind=4),  parameter  :: IEX=1,IEY=2,IEZ=3,IHX=4,IHY=5,IHZ=6,CENTROIDE=8,ISlant=7,NOTHING=666
    !
    integer(kind=4),  parameter  :: IMEC=51 !modulus, TANGENTIAL, NORMAL fields in cuts for Volumic probes
    integer(kind=4),  parameter  :: IMHC=52
@@ -665,6 +665,7 @@ module  FDETYPES_m
       real(kind=rkind), dimension(2) :: material_coords = [0.0, 1.0]
       integer(kind=4) :: edge_region = EDGE_REGION_CONFORMAL
       type(conformal_edge_fields_t) :: region_I_fields, region_II_fields
+      integer(kind=4) :: sgbc_profile_index = 0
    end type
 
    type, public :: face_t
