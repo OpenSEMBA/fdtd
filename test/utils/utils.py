@@ -51,6 +51,8 @@ SPINIT_FOLDER = os.path.join(TEST_DATA_FOLDER, 'spinit/')
 GEOMETRIES_FOLDER = os.path.join(TEST_DATA_FOLDER, 'geometries/')
 PROBES_INPUT_EXAMPLE = os.path.join(TEST_DATA_FOLDER, 'input_examples/probes/')
 
+FLOATING_SHORT_MESSAGE = b"touches no wire, conductor or PEC boundary"
+
 
 def getCase(case):
     return json.load(open(CASES_FOLDER + case + '.fdtd.json'))

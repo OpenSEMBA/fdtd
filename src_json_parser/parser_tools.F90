@@ -6,9 +6,6 @@ module parser_tools_m
    use json_module
    use json_kinds
    use NFDETypes_m
-#ifdef CompileWithMTLN
-   use mtln_types_m, only: terminal_node_t
-#endif
 
    use, intrinsic :: iso_fortran_env , only: error_unit
 
@@ -20,15 +17,29 @@ module parser_tools_m
       type(json_value), pointer :: p
    end type
 
-#ifdef CompileWithMTLN
-   type :: aux_node_t
-      type(terminal_node_t) :: node
-      integer :: cId
-      type(coordinate_t) :: relPos
-   end type
-#endif
-
 contains
+
+   function getChildren(core, parent) result(children)
+      ! json-fortran stores children as a linked list, so get_child(parent, i, child)
+      ! walks up to i nodes. Looping over it by index costs O(n**2), which dominates
+      ! parsing of large meshes. This walks the list once and returns the children
+      ! in order, so callers can index them in O(1).
+      type(json_core), intent(inout) :: core
+      type(json_value), pointer, intent(in) :: parent
+      type(json_value_ptr_t), dimension(:), allocatable :: children
+      type(json_value), pointer :: child, next
+      integer :: i
+
+      allocate(children(core%count(parent)))
+      if (size(children) == 0) return
+
+      call core%get_child(parent, child)
+      do i = 1, size(children)
+         children(i)%p => child
+         call core%get_next(child, next)
+         child => next
+      end do
+   end function
 
    function getIntervalsInCellRegions(cellRegions, cellType) result (intervals)
       type(cell_region_t), dimension(:), intent(in) :: cellRegions
@@ -211,63 +222,6 @@ contains
       real(kind=rkind), dimension(:, :), allocatable :: res
       allocate(res(1,1), source = 0.0_rkind)
       res(1,1) = scalar
-   end function
-
-   subroutine splitLineIntoWords(line, words)
-      character(len=*), intent(in) :: line
-      character(len=BUFSIZE), allocatable, dimension(:), intent(out) :: words
-
-      integer :: lenstr, i, start, nwords, wlen
-
-      lenstr = len_trim(line)
-      nwords = 0
-      i = 1
-      ! First pass: count words
-      do while (i <= lenstr)
-         do while (i <= lenstr .and. (line(i:i) == ' ' .or. line(i:i) == achar(9)))
-            i = i + 1
-         end do
-         if (i > lenstr) exit
-         nwords = nwords + 1
-         do while (i <= lenstr .and. (line(i:i) /= ' ' .and. line(i:i) /= achar(9)))
-            i = i + 1
-         end do
-      end do
-
-      if (nwords == 0) then
-         allocate(words(0))
-         return
-      end if
-
-      allocate(words(nwords))
-      i = 1
-      start = 1
-      nwords = 0
-      do while (i <= lenstr)
-         do while (i <= lenstr .and. (line(i:i) == ' ' .or. line(i:i) == achar(9)))
-            i = i + 1
-         end do
-         if (i > lenstr) exit
-         start = i
-         do while (i <= lenstr .and. (line(i:i) /= ' ' .and. line(i:i) /= achar(9)))
-            i = i + 1
-         end do
-         wlen = i - start
-         nwords = nwords + 1
-         words(nwords) = line(start:start+wlen-1)
-      end do
-   end subroutine
-
-   pure function to_upper(str) result(res)
-      character(len=*), intent(in) :: str
-      character(len=len(str)) :: res
-      integer :: i
-      res = str
-      do i = 1, len(str)
-         if (res(i:i) >= 'a' .and. res(i:i) <= 'z') then
-            res(i:i) = achar(iachar(res(i:i)) - 32)
-         end if
-      end do
    end function
 
 #endif

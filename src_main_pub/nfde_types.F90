@@ -790,6 +790,9 @@ module NFDETypes_m
       ! Conformal
       type(ConformalPECRegions_t), pointer :: conformalRegs => NULL()
 #ifdef CompileWithMTLN
+      ! MTLN description as read from the input file, and the MTLN problem
+      ! built from it by mtln_build_m.
+      type(mtln_input_t), pointer :: mtlnInput => NULL ()
       type(mtln_t), pointer :: mtln => NULL ()
 #endif
    end type Parseador_t
