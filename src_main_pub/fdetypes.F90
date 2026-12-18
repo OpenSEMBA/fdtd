@@ -162,7 +162,7 @@ module  FDETYPES_m
    !
    integer(kind=4), parameter  :: DOWN=1, UP=2,  LEFT=3, RIGHT=4, BACK=5, FRONT=6
    !
-   integer(kind=4),  parameter  :: IEX=1,IEY=2,IEZ=3,IHX=4,IHY=5,IHZ=6,CENTROIDE=8,NOTHING=666
+   integer(kind=4),  parameter  :: IEX=1,IEY=2,IEZ=3,IHX=4,IHY=5,IHZ=6,CENTROIDE=8,ISlant=7,NOTHING=666
    !
    integer(kind=4),  parameter  :: IMEC=51 !modulus, TANGENTIAL, NORMAL fields in cuts for Volumic probes
    integer(kind=4),  parameter  :: IMHC=52

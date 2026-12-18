@@ -62,7 +62,7 @@
                 "id":3,
                 "type":"cell",
                 "intervals":[
-                    [[1, 1, 1], [2, 1, 1]]
+                    [[1, 1, 1], [2, 2, 1]]
                 ]
             }
         ]
@@ -95,7 +95,6 @@
         }
     ],
     "materialAssociations": [
-        {"materialId": 2, "elementIds": [1]},
         {"materialId": 3, "elementIds": [3]}
     ]
 }
