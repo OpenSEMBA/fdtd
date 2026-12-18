@@ -45,6 +45,9 @@ set(BORDER_TESTS_LIBRARY border_tests)
 add_subdirectory(unit/preprocess)
 set(PREPROCESS_TESTS_LIBRARY preprocess_tests)
 
+add_subdirectory(unit/interop)
+set(INTEROP_TESTS_LIBRARY interop_tests)
+
 add_subdirectory(unit/report)
 set(REPORT_TESTS_LIBRARY report_tests)
 
@@ -68,6 +71,7 @@ target_link_libraries(fdtd_tests
     ${CONFORMAL_TESTS_LIBRARY}
     ${BORDER_TESTS_LIBRARY}
     ${PREPROCESS_TESTS_LIBRARY}
+    ${INTEROP_TESTS_LIBRARY}
     ${REPORT_TESTS_LIBRARY}
     ${MEMORY_TESTS_LIBRARY}
     ${ROTATE_TESTS_LIBRARY}

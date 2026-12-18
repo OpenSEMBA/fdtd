@@ -9,7 +9,7 @@ if(WIN32 AND ("$ENV{FC}" MATCHES "ifx"
 	set(CMAKE_Fortran_FLAGS "/fpp" CACHE STRING "Fortran compiler flags")
 endif()
 
-project(semba-fdtd LANGUAGES Fortran C)
+project(semba-fdtd LANGUAGES Fortran C CXX)
 
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
@@ -216,6 +216,8 @@ endif()
 
 add_subdirectory(external)
 
+add_subdirectory(src_cpp)
+
 add_library(semba-types 
 	"src_main_pub/nfde_types.F90"
 	"src_main_pub/fdetypes.F90"
@@ -329,6 +331,7 @@ add_library(semba-main
  target_link_libraries(semba-main
 		semba-outputs
 		fdtd-utils
+		semba-cpp
 		conformal
 		fhash
 		${OUTPUT_LIBRARIES}
@@ -350,6 +353,10 @@ if(SEMBA_FDTD_EXECUTABLE)
 		target_link_libraries(semba-fdtd semba-main semba-reports fdtd-utils)
 	endif()
 	target_link_libraries(semba-fdtd ${MPI_Fortran_LIBRARIES})
+	# semba-main contains C++ code, so CMake would link with the C++ driver.
+	# The Fortran driver is needed for the Fortran main program (ifx provides
+	# it in for_main.o); CMake adds the C++ runtime libraries itself.
+	set_target_properties(semba-fdtd PROPERTIES LINKER_LANGUAGE Fortran)
 endif()
 
 

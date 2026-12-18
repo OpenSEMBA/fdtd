@@ -8,6 +8,7 @@ module SEMBA_FDTD_m
    use Solver_m
    use resuming_m
    use memoryBudget_m, only: estimate_solver_memory, check_memory_budget, memory_estimate_t
+   use cpp_interop_m, only: cpp_real_bytes
    !nfde parser stuff
    use NFDETypes_m
    use nfde_rotate_m
@@ -121,6 +122,10 @@ contains
 #endif
       call setglobal(this%l%layoutnumber,this%l%num_procs) !to create global variables with MPI info
       call set_log_rank(this%l%layoutnumber, this%l%num_procs)
+      ! C++ components share Fortran-owned real arrays, so both must agree on the precision.
+      if (cpp_real_bytes() /= storage_size(1.0_RKIND) / 8) then
+         call log_msg(LOG_FATAL, 'MAIN', 'C++ real_t and Fortran RKIND have different sizes. Rebuild the whole project.')
+      end if
          
       write(this%whoamishort, '(i5)') this%l%layoutnumber + 1
       write(this%whoami, '(a,i5,a,i5,a)') '(', this%l%layoutnumber + 1, '/', this%l%num_procs, ') '
