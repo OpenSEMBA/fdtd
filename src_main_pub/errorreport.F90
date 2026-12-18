@@ -1,5 +1,10 @@
+! Fortran interface of the solver log. The log itself is semba::report::Logger
+! (src_cpp/report), so Fortran and C++ write the same console, report file
+! and warnings files; see doc/logging.md.
 module Report_m
    use FDETYPES_m
+   use iso_c_binding, only: c_char, c_int, c_size_t, c_funptr, c_funloc
+   use iso_fortran_env, only: output_unit, error_unit
 
    implicit none
    private
@@ -10,73 +15,138 @@ module Report_m
       character(LEN=BUFSIZE) :: fecha
    end type
 
-
-   logical, save :: printea,warningfileIsOpen=.false.,verbose,file10isopen,file11isopen
-   character(len=BUFSIZE), save :: warningFile = ' '
-   character(len=BUFSIZE), save  :: whoami = ' '
-
-   logical, save :: ignoreerrors
-   logical, save :: fatalerror=.false.
-
-   integer, parameter, public :: LOG_INFO = 1, LOG_WARN = 2, LOG_ERROR = 3, LOG_FATAL = 4
-   character(len=5), parameter :: LEVEL_NAMES(4) = ['INFO ', 'WARN ', 'ERROR', 'FATAL']
-   integer(kind=4), save :: logStep = -1
+   logical, save :: file10isopen = .false.
    integer(kind=4), save :: logRank = 0
 
+   integer, parameter, public :: LOG_INFO = 1, LOG_WARN = 2, LOG_ERROR = 3, LOG_FATAL = 4
+
    public CloseReportingFiles, &
-   print11,Onprint,Offprint,file10isopen,file11isopen
+   print11,Onprint,Offprint,file10isopen
    public INITWARNINGFILE,CLOSEWARNINGFILE,get_secnds, &
           erasesignalingfiles,openclosedelete,openclose
-   public isFatalError, resetFatalError
+   public isFatalError, resetFatalError, abort_run
    public log_msg, set_log_step, set_log_rank, log_line
+   public open_report_file, close_report_file, flush_report_file, write_report_line, report_file_is_open
    public TRIMNULLCHAR,time_t
 
+   interface
+      subroutine semba_log_set_rank(rank, numProcs, comm) bind(c, name="semba_log_set_rank")
+         import :: c_int
+         integer(c_int), value :: rank, numProcs, comm
+      end subroutine semba_log_set_rank
 
+      subroutine semba_log_set_step(step) bind(c, name="semba_log_set_step")
+         import :: c_int
+         integer(c_int), value :: step
+      end subroutine semba_log_set_step
 
+      subroutine semba_log_line(level, origin, originLength, message, messageLength, buffer, bufferLength) &
+         bind(c, name="semba_log_line")
+         import :: c_int, c_char, c_size_t
+         integer(c_int), value :: level
+         character(kind=c_char), intent(in) :: origin(*), message(*)
+         integer(c_size_t), value :: originLength, messageLength
+         character(kind=c_char), intent(out) :: buffer(*)
+         integer(c_size_t), value :: bufferLength
+      end subroutine semba_log_line
+
+      integer(c_int) function semba_log_message(level, origin, originLength, message, messageLength) &
+         bind(c, name="semba_log_message")
+         import :: c_int, c_char, c_size_t
+         integer(c_int), value :: level
+         character(kind=c_char), intent(in) :: origin(*), message(*)
+         integer(c_size_t), value :: originLength, messageLength
+      end function semba_log_message
+
+      integer(c_int) function semba_log_has_error() bind(c, name="semba_log_has_error")
+         import :: c_int
+      end function semba_log_has_error
+
+      subroutine semba_log_reset_error() bind(c, name="semba_log_reset_error")
+      end subroutine semba_log_reset_error
+
+      subroutine semba_log_set_abort_handler(handler) bind(c, name="semba_log_set_abort_handler")
+         import :: c_funptr
+         type(c_funptr), value :: handler
+      end subroutine semba_log_set_abort_handler
+
+      integer(c_int) function semba_log_open_warnings(root, rootLength, ignoreErrors) &
+         bind(c, name="semba_log_open_warnings")
+         import :: c_int, c_char, c_size_t
+         character(kind=c_char), intent(in) :: root(*)
+         integer(c_size_t), value :: rootLength
+         integer(c_int), value :: ignoreErrors
+      end function semba_log_open_warnings
+
+      integer(c_int) function semba_log_close_warnings(stochasticUndivided, deviationRun, errorsFound) &
+         bind(c, name="semba_log_close_warnings")
+         import :: c_int
+         integer(c_int), value :: stochasticUndivided, deviationRun
+         integer(c_int), intent(out) :: errorsFound
+      end function semba_log_close_warnings
+
+      subroutine semba_report_set_console(enabled) bind(c, name="semba_report_set_console")
+         import :: c_int
+         integer(c_int), value :: enabled
+      end subroutine semba_report_set_console
+
+      integer(c_int) function semba_report_open(path, pathLength, append) bind(c, name="semba_report_open")
+         import :: c_int, c_char, c_size_t
+         character(kind=c_char), intent(in) :: path(*)
+         integer(c_size_t), value :: pathLength
+         integer(c_int), value :: append
+      end function semba_report_open
+
+      subroutine semba_report_close() bind(c, name="semba_report_close")
+      end subroutine semba_report_close
+
+      subroutine semba_report_flush() bind(c, name="semba_report_flush")
+      end subroutine semba_report_flush
+
+      integer(c_int) function semba_report_is_open() bind(c, name="semba_report_is_open")
+         import :: c_int
+      end function semba_report_is_open
+
+      subroutine semba_report_print_rank(rank, message, messageLength, force) bind(c, name="semba_report_print_rank")
+         import :: c_int, c_char, c_size_t
+         integer(c_int), value :: rank
+         character(kind=c_char), intent(in) :: message(*)
+         integer(c_size_t), value :: messageLength
+         integer(c_int), value :: force
+      end subroutine semba_report_print_rank
+
+      subroutine semba_report_print(message, messageLength, toConsole, toReport) bind(c, name="semba_report_print")
+         import :: c_int, c_char, c_size_t
+         character(kind=c_char), intent(in) :: message(*)
+         integer(c_size_t), value :: messageLength
+         integer(c_int), value :: toConsole, toReport
+      end subroutine semba_report_print
+   end interface
 
 contains
 
-   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
    subroutine OnPrint
-      printea=.true.
-      return
+      call semba_report_set_console(1_c_int)
    end subroutine
+
    subroutine OffPrint
-      printea=.false.
-      return
+      call semba_report_set_console(0_c_int)
    end subroutine
-   !!!!!!!!!!!!!!!!!
-   ! Writes a FATAL line to stdout, _Report.txt and the warnings file, then stops every rank.
-   subroutine abort_run(line)
-      character(len=*), intent(in) :: line
-      character(len=BUFSIZE) :: lockFile
-      logical :: warningIsOpen
+
+   ! The log writes to the console from C++; Fortran output still buffered
+   ! must go out first so that lines keep their order.
+   subroutine flush_console()
+      flush(output_unit)
+      flush(error_unit)
+   end subroutine flush_console
+
+   ! Stops every rank. Call it only after a FATAL message has been written;
+   ! log_msg(LOG_FATAL, ...) does both.
+   subroutine abort_run()
 #ifdef CompileWithMPI
       integer(kind=4) :: ierr
-#endif
 
-      call print11(logRank,trim(line),.true.)
-      inquire(unit=17, opened=warningIsOpen)
-      if (warningIsOpen) write (17,'(a)',err=153) trim(line)
-153   continue
-
-      if (logRank == 0) then
-         lockFile='running'
-         call openclosedelete(lockFile)
-         lockFile='pause'
-         call openclosedelete(lockFile)
-         lockFile='relaunch'
-         call openclosedelete(lockFile)
-      end if
-
-#ifdef CompileWithMPI
-      call print11(logRank,'Trying to kill all MPI processes (may fail!)...',.true.)
+      call print11(logRank, 'Trying to kill all MPI processes (may fail!)...', .true.)
       call MPI_Abort(SUBCOMM_MPI, -1, ierr)
       call MPI_FINALIZE(ierr)
 #endif
@@ -84,28 +154,19 @@ contains
       stop 1
    end subroutine abort_run
 
-
-
+   ! Called by C++ code that raises a FATAL message.
+   subroutine abort_from_cpp() bind(c)
+      call abort_run()
+   end subroutine abort_from_cpp
 
    subroutine CloseReportingFiles
       if (file10isopen) then
          close (10) !energy file
          file10isopen=.false.
       end if
-      if (file11isopen) then
-         close (11) !reporting file
-         file11isopen=.false.
-      end if
-      return
-
+      call close_report_file()
    end subroutine
 
-
-
-   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-   !---------------------------------------------------->
    subroutine get_secnds(time_out2)
       type(time_t), intent(out) :: time_out2
       integer(kind=8) :: clockCount, clockRate
@@ -116,231 +177,120 @@ contains
       call date_and_time(date=time_out2%fecha, time=time_out2%hora)
    end subroutine get_secnds
 
-
-
-
-
+   ! Opens <nInputRoot><layoutnumber+1>_tmpWarnings.txt for this rank.
    subroutine INITWARNINGFILE(layoutnumber,num_procs,nInputRoot,verbosete,ignoreErrors1)
-      character(len=*) :: nInputRoot
       integer(kind=4), intent(in) :: layoutnumber,num_procs
-      !file management
-      character(len=BUFSIZE) :: whoamishort
-#ifdef CompileWithMPI
-      integer(kind=MPI_OFFSET_KIND) disp
-      integer(kind=4) :: ierr
-#endif
-      logical verbosete,ignoreerrors1       , itsopen2
-      integer :: my_iostat
-      character(len=BUFSIZE) :: lockFile
-      verbose=verbosete
+      character(len=*) :: nInputRoot
+      logical :: verbosete, ignoreerrors1
 
-      ignoreerrors=ignoreerrors1
-
-      write(whoami,'(a,i5,a,i5,a)') '(',layoutnumber+1,'/',num_procs,') '
-      write(whoamishort,'(i5)') layoutnumber+1
-
-      if (layoutnumber == 0) then          
-
-      !!!inquire(unit=17, opened=itsopen2)
-      !!!if (itsopen2) print *,'----------->17 open!!!'
-        lockFile=trim(adjustl(nInputRoot))//trim(adjustl(whoamishort))//'_tmpWarnings.txt'
-        call openclosedelete(lockFile)
+      call set_log_rank(layoutnumber, num_procs)
+      if (semba_log_open_warnings(nInputRoot, len(nInputRoot, c_size_t), &
+                                  merge(1_c_int, 0_c_int, ignoreErrors1)) /= 0) then
+         call log_msg(LOG_WARN, 'MAIN', 'Cannot open the warnings file of '//trim(adjustl(nInputRoot)))
       end if
-
-      !!!#ifdef CompileWithMPI
-      !!!if (SIZE/=0) then
-      !!!    call MPI_Barrier(SUBCOMM_MPI,ierr)
-      !!!    call MPI_FILE_open (SUBCOMM_MPI, trim(adjustl(nEntradaRoot))//'_tmpWarnings.txt', &
-      !!!                           MPI_MODE_WRONLY + MPI_MODE_CREATE, &
-      !!!                           MPI_INFO_NULL, thefile, ierr)
-      !!!    disp = (layoutnumber+1) * BUFSIZE * maxmessages !I do not think more than 2000 messages per layout will occur
-      !!!
-      !!!    call MPI_FILE_SET_VIEW(thefile, disp, MPI_CHARACTER, &
-      !!!                               MPI_CHARACTER, 'native', &
-      !!!                               MPI_INFO_NULL, ierr)
-      !!!ELSE
-      !!!    open (17,file=trim(adjustl(nEntradaRoot))//'_tmpWarnings.txt',form='formatted')
-      !!!end if
-      !!!#else
-      
-      inquire(unit=17, opened=itsopen2)
-      !!!if (itsopen2) print *,'----------->17 open!!!'
-      lockFile=trim(adjustl(nInputRoot))//trim(adjustl(whoamishort))//'_tmpWarnings.txt'
-      call opensolo(17,lockFile)
-      !!!#endif
-
-      warningfileIsOpen=.true.
-      warningfile=nInputRoot
-      fatalerror = .false.
-
    end subroutine INITWARNINGFILE
 
+   ! Rank 0 merges the warnings files of every rank into <root>_Warnings.txt.
+   ! fatalerror_final tells whether an error was logged on any rank and errors
+   ! are not ignored; it is left unchanged if no warnings file was open.
+   subroutine CLOSEWARNINGFILE(layoutnumber,num_procs,fatalerror_final,stoch_undivided,simu_devia)
+      integer(kind=4), intent(in) :: layoutnumber,num_procs
+      logical :: fatalerror_final, stoch_undivided, simu_devia
+      integer(c_int) :: errorsFound
+
+      call set_log_rank(layoutnumber, num_procs)
+      call flush_console()
+      if (semba_log_close_warnings(merge(1_c_int, 0_c_int, stoch_undivided), &
+                                   merge(1_c_int, 0_c_int, simu_devia), errorsFound) /= 0) then
+         fatalerror_final = errorsFound /= 0
+      end if
+   end subroutine
 
    ! Writes '(rank/nprocs) [n=step] [ORIGIN] LEVEL: message' to the warnings file and stderr.
-   ! LOG_FATAL does not return: it aborts the run through abort_run.
+   ! LOG_FATAL does not return: it also writes to stdout and _Report.txt, then aborts the run.
    subroutine log_msg(level, origin, message)
-      use iso_fortran_env, only : error_unit
       integer, intent(in) :: level
       character(len=*), intent(in) :: origin, message
-      character(len=BUFSIZE) :: line
-      logical :: itsopen
 
-      if (level >= LOG_ERROR) fatalerror = .true.
-
-      line = trim(adjustl(whoami))//' '//log_line(level, origin, message)
-      call trimnullchar(line)
-      if (level == LOG_FATAL) call abort_run(line)
-
-      inquire(unit=17, opened=itsopen)
-      if (itsopen) write (17,'(a)',err=154) trim(line)
-      write (error_unit,'(a)') trim(line)
-      return
-154   print *,itsopen,'- Cannot write into warning file the message: ',trim(line)
+      call flush_console()
+      if (semba_log_message(int(level, c_int), origin, len(origin, c_size_t), &
+                            message, len(message, c_size_t)) /= 0) then
+         call abort_run()
+      end if
    end subroutine log_msg
 
    ! Rank prefix '(rank/nprocs)' of every message; call it as soon as the MPI rank is known.
    subroutine set_log_rank(layoutnumber, num_procs)
       integer(kind=4), intent(in) :: layoutnumber, num_procs
+      integer(c_int) :: comm
+
       logRank = layoutnumber
-      write(whoami,'(a,i5,a,i5,a)') '(',layoutnumber+1,'/',num_procs,') '
+      comm = 0_c_int
+#ifdef CompileWithMPI
+      comm = int(SUBCOMM_MPI, c_int)
+      if (SUBCOMM_MPI == 0_4) comm = int(MPI_COMM_WORLD, c_int)
+#endif
+      call semba_log_set_rank(int(layoutnumber, c_int), int(num_procs, c_int), comm)
+      call semba_log_set_abort_handler(c_funloc(abort_from_cpp))
    end subroutine set_log_rank
 
    ! Time step attached to every message; negative values (outside the time loop) are omitted.
    subroutine set_log_step(step)
       integer(kind=4), intent(in) :: step
-      logStep = step
+      call semba_log_set_step(int(step, c_int))
    end subroutine set_log_step
 
    function log_line(level, origin, message) result(res)
       integer, intent(in) :: level
       character(len=*), intent(in) :: origin, message
       character(len=BUFSIZE) :: res
-      character(len=32) :: stepTag
 
-      res = ''
-      if (logStep >= 0) then
-         write(stepTag,'(a,i0,a)') '[n=', logStep, ']'
-         res = trim(stepTag)//' '
-      end if
-      if (len_trim(origin) > 0) res = trim(res)//' ['//trim(adjustl(origin))//'] '
-      res = trim(adjustl(res))//' '//trim(LEVEL_NAMES(level))//': '//trim(adjustl(message))
-      res = adjustl(res)
+      call semba_log_line(int(level, c_int), origin, len(origin, c_size_t), message, len(message, c_size_t), &
+                          res, len(res, c_size_t))
    end function log_line
 
    function isFatalError() result(res)
       logical :: res
-      res = fatalerror
+      res = semba_log_has_error() /= 0
    end function
 
    subroutine resetFatalError()
-      fatalerror = .false.
+      call semba_log_reset_error()
    end subroutine
 
+   ! Opens the report file (_Report.txt) that print11 writes on rank 0,
+   ! replacing it unless append is true. ios is 0 on success.
+   subroutine open_report_file(path, append, ios)
+      character(len=*), intent(in) :: path
+      logical, intent(in) :: append
+      integer, intent(out), optional :: ios
+      integer :: status
 
-
-   subroutine CLOSEWARNINGFILE(layoutnumber,num_procs,fatalerror_final,stoch_undivided,simu_devia)
-      integer(kind=4), intent(in) :: layoutnumber,num_procs
-      integer(kind=4) :: ierr,posic,i
-      character(len=BUFSIZE) :: buf2
-      character(len=BUFSIZE) :: dubuf
-      logical :: fatalerror_final , lexis,stoch_undivided,simu_devia        , itsopen2
-      character(LEN=BUFSIZE) :: whoamishort,whoami,chinstant
-      integer :: my_iostat,file87
-      character(len=BUFSIZE) :: lockFile
-
-      if (.not.WarningFileIsOpen) return
-
-      !!!#ifdef CompileWithMPI
-      !!!if (SIZE/=0) then
-      !!!    call MPI_FILE_close (thefile, ierr)
-      !!!ELSE
-      !!!    close (17)
-      !!!end if
-      !!!#else
-      close (17)
-      !!!#endif
-
-#ifdef CompileWithMPI
-      !wait until everything is closed
-      call MPI_Barrier (SUBCOMM_MPI, ierr)
-#endif
-
-      !fixes the NULs
-      if ((layoutnumber==0).or.((layoutnumber == num_procs/2).and.stoch_undivided)) then
-         open (88,file=trim(adjustl(WarningFile))//'_Warnings.txt',form='formatted')
-         posic=0
-         do i=0,num_procs-1
-            if (stoch_undivided) then
-                write(whoamishort,'(i5)') i+1
-            else
-               if (simu_devia) then
-                   write(whoamishort,'(i5)') num_procs+i+1
-               else
-                   write(whoamishort,'(i5)') i+1
-               end if
-            end if 
-            inquire(file=trim(adjustl(WarningFile))//trim(adjustl(whoamishort))//'_tmpWarnings.txt',exist=lexis)
-            if (lexis) then         
-      !!!inquire(unit=87, opened=itsopen2)
-      !!!if (itsopen2) print *,'----------->87 open!!!'
-               lockFile=trim(adjustl(WarningFile))//trim(adjustl(whoamishort))//'_tmpWarnings.txt'
-               call opensolo(87,lockFile)
-               !
-875            read(87,'(a)',end=876,err=876) buf2
-               call trimnullchar(buf2)
-               buf2=trim(adjustl(buf2))
-               if ((buf2(1:1) /= ' ').and.(buf2(1:1) /=char(0))) then
-                  write(88,'(a)') trim(adjustl(buf2))
-                  posic=posic+1
-               end if
-               goto 875
-               !
-876            continue
-               call closesolo(87)
-#ifndef CorregirBugBorrado
-!!               my_iostat=0
-!!3467           if(my_iostat /= 0) print '(i5,a1,i4,2x,a)',3467,'.',layoutnumber,&
-!!!                         trim(adjustl(WarningFile))//trim(adjustl(whoamishort))//'_tmpWarnings.txt'
-!!               open (newunit=file87,file=trim(adjustl(WarningFile))//trim(adjustl(whoamishort))//'_tmpWarnings.txt',&
-!!                           err=3467,iostat=my_iostat,status='new',action='write')
-               lockFile=trim(adjustl(WarningFile))//trim(adjustl(whoamishort))//'_tmpWarnings.txt'
-               call openclosedelete(lockFile)
-#endif
-            end if
-         end do
-
-         !
-         write(dubuf,*) SEPARADOR//separador//separador
-         call print11(layoutnumber,dubuf)
-         write(dubuf,*) 'Closing warning file. Number of messages: ',posic
-         call print11(layoutnumber,dubuf)
-         write(dubuf,*) SEPARADOR//separador//separador
-         call print11(layoutnumber,dubuf)
-
-         close (88)
+      status = int(semba_report_open(path, len(path, c_size_t), merge(1_c_int, 0_c_int, append)))
+      if (present(ios)) then
+         ios = status
+      else if (status /= 0) then
+         call log_msg(LOG_WARN, 'MAIN', 'Cannot open the report file '//trim(adjustl(path)))
       end if
+   end subroutine open_report_file
 
-      warningfileIsOpen=.false.
-#ifdef CompileWithMPI
-      call MPI_Barrier(SUBCOMM_MPI,ierr)
-      call MPI_AllReduce(fatalerror, fatalerror_final, 1_4, MPI_LOGICAL, MPI_LOR, SUBCOMM_MPI, ierr)
-#else
-      fatalerror_final = fatalerror
-#endif
+   subroutine close_report_file()
+      call semba_report_close()
+   end subroutine close_report_file
 
-      if (fatalerror_final.and.(ignoreErrors)) then
-         write(dubuf,*) SEPARADOR//separador//separador
-         call print11(layoutnumber,dubuf)
-         write(dubuf,*) 'There are ERRORS: The simulation will continue but Revise *Warnings file '
-         call print11(layoutnumber,dubuf)
-         write(dubuf,*) SEPARADOR//separador//separador
-         call print11(layoutnumber,dubuf)
-      end if
+   subroutine flush_report_file()
+      call semba_report_flush()
+   end subroutine flush_report_file
 
-      fatalerror_final=(fatalerror_final).and.(.not.ignoreErrors)
+   logical function report_file_is_open()
+      report_file_is_open = semba_report_is_open() /= 0
+   end function report_file_is_open
 
-      return
-   end subroutine
+   ! Writes a left-adjusted line to the report file only.
+   subroutine write_report_line(line)
+      character(len=*), intent(in) :: line
+      call semba_report_print(line, len(line, c_size_t), 0_c_int, 1_c_int)
+   end subroutine write_report_line
 
    subroutine trimnullchar(string)
       character(len=*), intent(inout) :: string
@@ -354,44 +304,20 @@ contains
       string=trim(adjustl(string))
    end subroutine trimnullchar
 
-
-
-   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+   ! Human-oriented output: rank 0 (or forceprint2) prints to the console while
+   ! printing is on, and rank 0 writes to _Report.txt. A leading '&' keeps the
+   ! leading blanks of the rest of the message.
    subroutine print11(layoutnumber,message,forceprint2)
       character(len=*), intent(in) :: message
       integer(kind=4), intent(in) :: layoutnumber
-      logical :: soyImpresor,forceprint
       logical , optional  :: forceprint2
+      logical :: forceprint
 
       forceprint=.false.
       if (present(forceprint2)) forceprint=forceprint2
-
-      soyImpresor=((layoutnumber == 0).or.forceprint).and.printea
-      if (message(1:1)=='&') then !respects spaces, the & is actually a space
-#ifndef NoVerbose
-        ! if (soyImpresor) write (*,'(a)') ' '//trim(message(2:))
-         if (soyImpresor) write (*,'(a)') trim(message(2:))
-#endif
-        ! if (layoutnumber == 0)   write (11,'(a)',err=111) ' '//trim(message(2:))
-         if (layoutnumber == 0)   write (11,'(a)',err=111) trim(message(2:))
-      else !left-adjusts without respecting spaces
-#ifndef NoVerbose
-         if (soyImpresor) write (*,'(a)') trim(adjustl(message))
-#endif
-         if (layoutnumber == 0)    then
-             write (11,'(a)',err=111) trim(adjustl(message))
-           !!!  print *,'----11--> ', trim(adjustl(message))
-         end if
-         
-      end if
-      goto 112
-111   continue 
-      !sometimes 2 of those that fail in writing restarting fields try to write fort.11 at once. 
-      !so it ignores it and continues
-112   return
-
+      call flush_console()
+      call semba_report_print_rank(int(layoutnumber, c_int), message, len(message, c_size_t), &
+                                   merge(1_c_int, 0_c_int, forceprint))
    end subroutine
 
 
@@ -478,23 +404,5 @@ contains
       close (myunit)
       return
    end subroutine openclose
-   
-   
-   subroutine opensolo(myunit,ficherin)
-      character(len=*) :: ficherin
-      integer(kind=4) :: my_iostat, myunit
-      my_iostat = 0
-6216  if(my_iostat /= 0) write(*,FMT='(a)',advance='no'), '.'
-      open  (unit=myunit,file=trim(adjustl(ficherin)),form='formatted',err=6216,iostat=my_iostat)
-      return
-   end subroutine opensolo
-   
-   subroutine closesolo(myunit)
-      integer(kind=4) :: my_iostat, myunit
-      my_iostat = 0
-7216  if(my_iostat /= 0) write(*,FMT='(a)',advance='no'), '.'
-      close  (unit=myunit,err=7216,iostat=my_iostat)
-      return
-   end subroutine closesolo
    
 end module

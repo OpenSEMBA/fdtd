@@ -243,7 +243,7 @@ contains
       !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
       !SYNC TO DISK ENERGY AND REPORTING FILES
       if (layoutnumber == 0) then
-         call flush(11)
+         call flush_report_file()
          call flush(10)
       end if
       !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!

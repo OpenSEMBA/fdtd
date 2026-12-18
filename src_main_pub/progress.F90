@@ -4,7 +4,7 @@
 module progress_m
    use FDETYPES_m
    use snapxdmf_m
-   use Report_m, only: print11, get_secnds, time_t, erasesignalingfiles, &
+   use Report_m, only: print11, get_secnds, time_t, erasesignalingfiles, flush_report_file, &
                        openclosedelete, file10isopen, log_msg, LOG_INFO, LOG_ERROR, LOG_FATAL
 
    implicit none
@@ -796,7 +796,7 @@ contains
             write(dubuf,*) SEPARADOR//SEPARADOR//SEPARADOR
             call print11(layoutnumber,dubuf)
             write (10,*)      sgg%time(n),energytotal
-            call flush(11)
+            call flush_report_file()
             call flush(10)
          end if
 #ifdef CompileWithMPI
