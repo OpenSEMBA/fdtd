@@ -2134,3 +2134,81 @@ def test_wires_vtk(tmp_path):
     reader = pv.get_reader(vtk_map_filename)
     mesh = reader.read()
     assert mesh.n_cells != 0
+
+
+_DISPERSIVE_EXAMPLE = os.path.join(TEST_DATA_FOLDER, "input_examples", "dispersive_materials.fdtd.json")
+
+
+def _pole_residue(poles, residues, **extra):
+    return {
+        "type": "dispersive",
+        "relativePermittivity": {"poles": poles, "residues": residues},
+        **extra,
+    }
+
+
+@pytest.mark.dielectric
+@pytest.mark.parametrize(
+    "material, message",
+    [
+        ({"type": "debye", "deltaEps": 3.0, "tau": 0.0}, "Debye material 3: tau must be > 0."),
+        ({"type": "debye", "tau": 1.0e-9}, "Debye material 3: deltaEps not found."),
+        ({"type": "drude", "omegaP": 6.0e8, "gamma": 0.0}, "Drude material 3: gamma must be > 0."),
+        (
+            _pole_residue([[1.0e9, 0.0]], [[1.0e9, 0.0]]),
+            "Dispersive material 3: poles must have a non-positive real part.",
+        ),
+        (
+            _pole_residue([[-1.0e8, 1.0e9]], [[1.0e8, 0.0]]),
+            "Dispersive material 3: complex poles must be listed with their conjugate pole and residue.",
+        ),
+        (
+            _pole_residue([[-1.0e8, 1.0e9], [-1.0e8, -1.0e9]], [[1.0e8, 1.0e8], [1.0e8, 1.0e8]]),
+            "Dispersive material 3: complex poles must be listed with their conjugate pole and residue.",
+        ),
+        (
+            _pole_residue([[-1.0e9, 0.0]], [[1.0e9, 1.0e8]]),
+            "Dispersive material 3: real poles must have real residues.",
+        ),
+        (
+            _pole_residue([[-1.0e9, 0.0]], []),
+            "Dispersive material 3: poles and residues must have the same length.",
+        ),
+        (
+            _pole_residue([[-1.0e9, 0.0, 1.0]], [[1.0e9, 0.0]]),
+            "Dispersive material 3: poles entries must be [re, im] pairs.",
+        ),
+        (
+            _pole_residue(
+                [[-1.0e9, 0.0]],
+                [[1.0e9, 0.0]],
+                relativePermeability={"poles": [], "residues": []},
+            ),
+            "Dispersive material 3: relativePermeability is not supported yet.",
+        ),
+    ],
+    ids=[
+        "debye_tau_zero",
+        "debye_missing_delta_eps",
+        "drude_gamma_zero",
+        "unstable_pole",
+        "unpaired_complex_pole",
+        "non_conjugate_residues",
+        "real_pole_complex_residue",
+        "length_mismatch",
+        "malformed_pair",
+        "magnetic_dispersion",
+    ],
+)
+def test_invalid_dispersive_material_is_rejected(tmp_path, material, message):
+    case = json.loads(Path(_DISPERSIVE_EXAMPLE).read_text())
+    case["materials"] = [m for m in case["materials"] if m["id"] != 3]
+    case["materials"].append({"id": 3, "name": "invalid", **material})
+    input_path = tmp_path / "invalid_dispersive.fdtd.json"
+    input_path.write_text(json.dumps(case, indent=2))
+
+    solver = FDTD(input_filename=str(input_path), path_to_exe=SEMBA_EXE)
+    with pytest.raises(AssertionError):
+        solver.run()
+
+    assert message.encode() in solver.output.stdout + solver.output.stderr

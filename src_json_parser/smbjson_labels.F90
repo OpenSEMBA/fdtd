@@ -36,6 +36,9 @@ module smbjson_labels_m
    character(len=*), parameter :: J_MAT_TYPE_PMC = "pmc"
    character(len=*), parameter :: J_MAT_TYPE_ISOTROPIC = "isotropic"
    character(len=*), parameter :: J_MAT_TYPE_LORENTZ = "lorentz"
+   character(len=*), parameter :: J_MAT_TYPE_DEBYE = "debye"
+   character(len=*), parameter :: J_MAT_TYPE_DRUDE = "drude"
+   character(len=*), parameter :: J_MAT_TYPE_DISPERSIVE = "dispersive"
    character(len=*), parameter :: J_MAT_TYPE_LUMPED = "lumped"
    character(len=*), parameter :: J_MAT_TYPE_MULTILAYERED_SURFACE = "multilayeredSurface"
    character(len=*), parameter :: J_MAT_TYPE_SLOT = "thinSlot"
@@ -49,6 +52,15 @@ module smbjson_labels_m
    character(len=*), parameter :: J_MAT_LORENTZ_OMEGA_P = "omegaP"
    character(len=*), parameter :: J_MAT_LORENTZ_OMEGA_1 = "omega1"
    character(len=*), parameter :: J_MAT_LORENTZ_GAMMA = "gamma"
+   ! Debye relaxation: epsInf + deltaEps / (1 + j*w*tau).
+   character(len=*), parameter :: J_MAT_DEBYE_DELTA_EPS = "deltaEps"
+   character(len=*), parameter :: J_MAT_DEBYE_TAU = "tau"
+   ! Pole-residue model: constant + sum_k residue_k / (j*w - pole_k).
+   character(len=*), parameter :: J_MAT_DISPERSIVE_PERMITTIVITY = "relativePermittivity"
+   character(len=*), parameter :: J_MAT_DISPERSIVE_PERMEABILITY = "relativePermeability"
+   character(len=*), parameter :: J_MAT_DISPERSIVE_CONSTANT = "constant"
+   character(len=*), parameter :: J_MAT_DISPERSIVE_POLES = "poles"
+   character(len=*), parameter :: J_MAT_DISPERSIVE_RESIDUES = "residues"
 
    character(len=*), parameter :: J_MAT_WIRE_RADIUS = "radius"
    character(len=*), parameter :: J_MAT_WIRE_RESISTANCE = "resistancePerMeter"
