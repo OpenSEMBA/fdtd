@@ -311,6 +311,10 @@ module  FDETYPES_m
       integer(kind=4) :: Or   !to include possible orientations (nodal sources 180915)
    end type
 
+   type steps_t
+      real(kind=RKIND), pointer, dimension(:) :: DX,DY,DZ
+   end type
+
    type tagnumber_t
       integer(kind=IKINDMTAG) , allocatable , dimension(:,:,:) :: x, y, z
    end type
@@ -578,6 +582,7 @@ module  FDETYPES_m
       PML , &
       PEC , &
       ConformalPEC , &
+      ConformalSGBC , &
       PMC , &
       ThinWire , &
       Multiwire , &
@@ -606,14 +611,6 @@ module  FDETYPES_m
       split_and_useless
    end type
 
-   ! Conformal edge/face data is shared by FDETYPES and NFDETypes. Keep the
-   ! definitions in this foundational module so MediaData_t does not depend on
-   ! the module that already USEs FDETYPES.
-   type :: conformal_field_t
-      real(kind=rkind), pointer :: p => null()
-      real(kind=rkind), allocatable :: owned
-   end type
-
    type :: conformal_edge_fields_t
       real(kind=rkind), pointer :: E
       real(kind=rkind), pointer :: H1 => null()
@@ -628,12 +625,37 @@ module  FDETYPES_m
       real(kind=rkind), pointer :: E2 => null()
       real(kind=rkind), pointer :: E3 => null()
       real(kind=rkind), pointer :: E4 => null()
+      real(kind=rkind), pointer :: Etan => null()
    end type
 
    type :: conformal_feature_t
       real(kind=rkind) :: ratio
       integer(kind=4) :: size
    end type
+
+   type :: intersect_t
+      real(kind=rkind), dimension(3) :: init = [0.0,0.0,0.0], end = [0.0,0.0,0.0]
+      integer :: direction = -1
+      real(kind=rkind) :: area_ratio = 0.0
+   contains
+      procedure :: compute_length_ratio
+      procedure :: compute_length
+      procedure :: compute_norm_length
+   end type
+
+   ! Nominal, non-dispersive material profile used by both the JSON parser and
+   ! the conformal SGBC time-domain solver. Allocatable components make normal
+   ! derived-type assignment a deep copy.
+   type, public :: SGBCMaterialProfile_t
+      integer(kind=4) :: material_id = 0
+      integer(kind=4) :: num_layers = 0
+      character(len=BUFSIZE) :: name = ' '
+      real(kind=rkind), dimension(:), allocatable :: thickness
+      real(kind=rkind), dimension(:), allocatable :: eps
+      real(kind=rkind), dimension(:), allocatable :: mu
+      real(kind=rkind), dimension(:), allocatable :: sigma
+      real(kind=rkind), dimension(:), allocatable :: sigmam
+   end type SGBCMaterialProfile_t
 
    type, public :: edge_t
       integer(kind=4), dimension(3) :: cell
@@ -649,12 +671,13 @@ module  FDETYPES_m
       integer(kind=4), dimension(3) :: cell
       integer(kind=4) :: direction = -1
       real(kind=rkind) :: ratio = -1
+      type(intersect_t) :: intersect
       logical :: is_two_sided = .false.
-      type(edge_t), dimension(:), allocatable :: contour_inside_edges
       real(kind=RKIND), dimension(3) :: normal
-      integer(kind=4) :: sgbc_profile_index = 0
-      integer(kind=4) :: surface_normal_sign = 0
+      type(edge_t), dimension(:), allocatable :: contour_inside_edges
       type(conformal_face_fields_t) :: region_I_fields, region_II_fields
+      logical :: is_sgbc = .false.
+      integer(kind=4) :: sgbc_profile_index = 0
    end type
 
    type, public, extends(conformal_feature_t) :: conformal_edge_media_t
@@ -672,6 +695,8 @@ module  FDETYPES_m
       type(conformal_edge_media_t), dimension(:), pointer :: edge_media => null()
       real(kind=rkind) :: time_step_scale_factor = 1.0
       character(len=BUFSIZE) :: tag
+      logical :: is_sgbc = .false.
+      type(SGBCMaterialProfile_t) :: sgbc_profile
       type(XYZlimit_t) :: bbox
    end type
 
@@ -724,6 +749,7 @@ module  FDETYPES_m
       type(Shared_t)                                        :: Hshared !hnormal info
       type(XYZlimit_t), dimension(1:6)                      :: Alloc,Sweep,SINPMLSweep
       type(MediaData_t), pointer, dimension( : )            :: Med
+      type(SGBCMaterialProfile_t), dimension(:), allocatable :: ConformalSGBCProfiles
       type(NodalSource_t), dimension( : ), pointer           :: NodalSource
       type(obses_t)  , pointer, dimension( : )              :: Observation
       !
@@ -822,6 +848,31 @@ module  FDETYPES_m
    !**************************************************************************************************
 
 contains
+
+   function compute_length_ratio(this, steps) result(res)
+      class(intersect_t) :: this
+      real(kind=rkind), dimension(3), intent(in) :: steps
+      real(kind=rkind) :: res
+      res = norm2((this%end - this%init)*steps)
+      select case(this%direction)
+      case(EDGE_X); res = res/(steps(2)*steps(3))
+      case(EDGE_Y); res = res/(steps(1)*steps(3))
+      case(EDGE_Z); res = res/(steps(1)*steps(2))
+      end select
+   end function
+
+   function compute_length(this, steps) result(res)
+      class(intersect_t) :: this
+      real(kind=rkind), dimension(3), intent(in) :: steps
+      real(kind=rkind) :: res
+      res = norm2((this%end - this%init)*steps)
+   end function
+
+   function compute_norm_length(this) result(res)
+      class(intersect_t) :: this
+      real(kind=rkind) :: res
+      res = norm2((this%end - this%init))
+   end function
 
    subroutine constants_destroy(this)
       class(constants_t) :: this
