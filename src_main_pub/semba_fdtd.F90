@@ -301,11 +301,8 @@ contains
 #else
 #ifdef CompilePrivateVersion
    if (trim(adjustl(this%l%extension))=='.nfde') then
-#ifndef CompileWithMTLN
+      !.nfde inputs have no wire flavor: they always use Holland wires
       NFDE_FILE => cargar_NFDE_FILE (this%l%filefde)
-#else
-      call log_msg(LOG_ERROR, 'MAIN', ".nfde files are not supported when compiling with MTLN.")
-#endif
    else
       allocate (NFDE_FILE)
    end if
@@ -319,6 +316,11 @@ contains
    this%sgg%extraSwitches=parser%switches
    !JSON default for -flush; additionalArguments and console flags parsed by interpreta override it
    this%l%flushminutesFields=parser%general%restartFlushMinutes
+   !JSON wire model: only general.wireFlavor chooses MTLN or Holland; -wiresflavor, read by interpreta,
+   !may only pick a Holland variant, so the Holland default of default_flags is kept for "holland"
+   if ((trim(adjustl(this%l%extension))=='.json') .and. (trim(parser%general%wireFlavor)=='mtln')) then
+      this%l%wiresflavor='mtln'
+   end if
 !!!gives preference to command-line switches
    call getcommandargument (this%l%chain2, 1, chaindummy, this%l%length, statuse, getBinaryPath())
 
@@ -505,32 +507,32 @@ contains
          call print11 (this%l%layoutnumber, '---> Conformal thin-gap solver: '//trim(adjustl(dubuf)))
          write(dubuf,*) this%l%run_with_dmma
          call print11 (this%l%layoutnumber, '---> DMMA thin-gap solver: '//trim(adjustl(dubuf)))
-#ifdef CompileWithMTLN
-         write(dubuf,'(a)') 'MTLN wires'
-         call print11 (this%l%layoutnumber, '---> Wire model: '//trim(adjustl(dubuf)))
-#else
-         write(dubuf,'(a)') this%l%wiresflavor
-         call print11 (this%l%layoutnumber, '---> Wire model: '//trim(adjustl(dubuf)))
-         write(dubuf,'(a)') this%l%inductance_model
-         call print11 (this%l%layoutnumber, '---> Inductance model: '//trim(adjustl(dubuf)))
-         if (trim(adjustl(this%l%wiresflavor))=='berenger') then
-               write(dubuf,*) this%l%mindistwires
-               call print11 (this%l%layoutnumber, '---> Berenger minimum distance between wires: '//trim(adjustl(dubuf)))
-               write(dubuf,*) this%l%mtlnberenger
-               call print11 (this%l%layoutnumber, '---> Berenger -this%l%mtlnberenger MTLN switch: '//trim(adjustl(dubuf)))
-         end if
-         if (trim(adjustl(this%l%wiresflavor))=='holland') then
-               write(dubuf,*) this%l%stableradholland
-               call print11 (this%l%layoutnumber, '---> Holland -this%l%stableradholland automatic correction switch: '//trim(adjustl(dubuf)))
-         end if
-         write(dubuf,*) this%l%TAPARRABOS
-         call print11 (this%l%layoutnumber, '---> Thin-wire double-tails removed: '//trim(adjustl(dubuf)))
-         write(dubuf,*) this%l%fieldtotl
-         call print11 (this%l%layoutnumber, '---> Thin-wire -this%l%fieldtotl experimental switch: '//trim(adjustl(dubuf)))
+         if (trim(adjustl(this%l%wiresflavor))=='mtln') then
+            write(dubuf,'(a)') 'MTLN wires'
+            call print11 (this%l%layoutnumber, '---> Wire model: '//trim(adjustl(dubuf)))
+         else
+            write(dubuf,'(a)') this%l%wiresflavor
+            call print11 (this%l%layoutnumber, '---> Wire model: '//trim(adjustl(dubuf)))
+            write(dubuf,'(a)') this%l%inductance_model
+            call print11 (this%l%layoutnumber, '---> Inductance model: '//trim(adjustl(dubuf)))
+            if (trim(adjustl(this%l%wiresflavor))=='berenger') then
+                  write(dubuf,*) this%l%mindistwires
+                  call print11 (this%l%layoutnumber, '---> Berenger minimum distance between wires: '//trim(adjustl(dubuf)))
+                  write(dubuf,*) this%l%mtlnberenger
+                  call print11 (this%l%layoutnumber, '---> Berenger -this%l%mtlnberenger MTLN switch: '//trim(adjustl(dubuf)))
+            end if
+            if (trim(adjustl(this%l%wiresflavor))=='holland') then
+                  write(dubuf,*) this%l%stableradholland
+                  call print11 (this%l%layoutnumber, '---> Holland -this%l%stableradholland automatic correction switch: '//trim(adjustl(dubuf)))
+            end if
+            write(dubuf,*) this%l%TAPARRABOS
+            call print11 (this%l%layoutnumber, '---> Thin-wire double-tails removed: '//trim(adjustl(dubuf)))
+            write(dubuf,*) this%l%fieldtotl
+            call print11 (this%l%layoutnumber, '---> Thin-wire -this%l%fieldtotl experimental switch: '//trim(adjustl(dubuf)))
 
-         write(dubuf,*) SEPARADOR // SEPARADOR // SEPARADOR
-         call print11 (this%l%layoutnumber, dubuf)
-#endif
+            write(dubuf,*) SEPARADOR // SEPARADOR // SEPARADOR
+            call print11 (this%l%layoutnumber, dubuf)
+         end if
       end if
       if (this%l%layoutnumber == 0) then
          call erasesignalingfiles(this%l%simu_devia)
@@ -863,10 +865,7 @@ contains
       if (this%l%layoutnumber==0) then
 #ifdef CompilePrivateVersion
          if (trim(adjustl(extension))=='.nfde') then
-#ifdef CompileWithMTLN
-            call log_msg(LOG_FATAL, 'MAIN', &
-               'NFDE files are not supported when compiling with MTLN')
-#endif
+            !.nfde inputs have no wire flavor: they always use Holland wires
             NFDE_FILE => cargar_NFDE_FILE (filename)
          else
             call carga_raw_info(rawFileInfo, filename, extension)

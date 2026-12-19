@@ -66,6 +66,7 @@ module smbjson_m
       procedure, private :: readBlockProbes
       procedure, private :: readVolumicProbes
       procedure, private :: readThinWires
+      procedure, private :: validateWireFlavor
       procedure, private :: wireEndHasContact
       procedure, private :: readThinSlots
       procedure, private :: readConformalRegions
@@ -173,6 +174,7 @@ contains
 
       ! Basics
       res%general = this%readGeneral()
+      call this%validateWireFlavor(res%general)
       res%matriz = this%readMediaMatrix()
       res%despl = this%readGrid()
       res%front = this%readBoundary()
@@ -198,12 +200,16 @@ contains
       ! Conformal elements
       res%conformalRegs = this%readConformalRegions()
 
-      ! Thin elements
+      ! Thin elements: the wire flavor chooses which wire model is read.
+      if (trim(res%general%wireFlavor) == J_GEN_WIRE_FLAVOR_MTLN) then
 #ifdef CompileWithMTLN
-      res%mtlnInput = this%readMTLN()
+         res%mtlnInput = this%readMTLN()
 #else
-      call this%readThinWires(res%tWires, res%sonda)
+         call log_msg(LOG_FATAL, 'SMBJSON', 'wireFlavor "mtln": binary compiled without MTLN')
 #endif
+      else
+         call this%readThinWires(res%tWires, res%sonda)
+      end if
       res%tSlots = this%readThinSlots()
 
 
@@ -632,6 +638,7 @@ contains
       res%mtlnProblem = this%getLogicalAt(this%root, J_GENERAL//'.'//J_GEN_MTLN_PROBLEM, default = .false.)
       res%restartFlushMinutes = this%getIntAt(this%root, J_GENERAL//'.'//J_GEN_RESTART_FLUSH_MINUTES, default = 0)
       if (res%restartFlushMinutes < 0) call log_msg(LOG_FATAL, 'SMBJSON', 'restartFlushMinutes cannot be negative')
+      res%wireFlavor = this%getStrAt(this%root, J_GENERAL//'.'//J_GEN_WIRE_FLAVOR, default = J_GEN_WIRE_FLAVOR_DEFAULT)
    end function
 
    function readMediaMatrix(this) result(res)
@@ -2457,6 +2464,75 @@ contains
       end function
    end function
 
+   ! Checks that the input fits the chosen wire flavor, before any wire is read.
+   ! An unknown flavor stops the run. With Holland, each feature that only MTLN
+   ! can model is reported as an error naming its material, so one run lists them all.
+   subroutine validateWireFlavor(this, general)
+      class(parser_t) :: this
+      type(NFDEGeneral_t), intent(in) :: general
+      type(json_value), pointer :: materials, material, terminations, termination
+      character(len=:), allocatable :: materialType, terminationType
+      integer :: i, j, id
+      logical :: found
+
+      select case (trim(general%wireFlavor))
+       case (J_GEN_WIRE_FLAVOR_MTLN)
+         return
+       case (J_GEN_WIRE_FLAVOR_HOLLAND)
+         continue
+       case default
+         call log_msg(LOG_FATAL, 'SMBJSON', 'Unknown '//J_GEN_WIRE_FLAVOR//' "'//trim(general%wireFlavor)// &
+            '". Use "'//J_GEN_WIRE_FLAVOR_MTLN//'" or "'//J_GEN_WIRE_FLAVOR_HOLLAND//'".')
+      end select
+
+      if (general%mtlnProblem) then
+         call log_msg(LOG_ERROR, 'SMBJSON', J_GEN_MTLN_PROBLEM//' needs '//J_GEN_WIRE_FLAVOR//' "'//J_GEN_WIRE_FLAVOR_MTLN//'"')
+      end if
+
+      call this%core%get(this%root, J_MATERIALS, materials, found)
+      if (.not. found) return
+
+      do i = 1, this%core%count(materials)
+         call this%core%get_child(materials, i, material)
+         materialType = this%getStrAt(material, J_TYPE, found)
+         if (.not. found) cycle
+         id = this%getIntAt(material, J_ID, found)
+
+         select case (materialType)
+          case (J_MAT_TYPE_SHIELDED_MULTIWIRE, J_MAT_TYPE_UNSHIELDED_MULTIWIRE)
+            call reportNeedsMtln(materialType//' material')
+          case (J_MAT_TYPE_CONNECTOR)
+            if (this%existsAt(material, J_MAT_CONN_TRANSFER_IMPEDANCES)) then
+               call reportNeedsMtln(J_MAT_CONN_TRANSFER_IMPEDANCES)
+            end if
+          case (J_MAT_TYPE_TERMINAL)
+            call this%core%get(material, J_MAT_TERM_TERMINATIONS, terminations, found)
+            if (.not. found) cycle
+            do j = 1, this%core%count(terminations)
+               call this%core%get_child(terminations, j, termination)
+               terminationType = this%getStrAt(termination, J_TYPE, found)
+               if (.not. found) cycle
+               if (terminationType == J_MAT_TERM_TYPE_CIRCUIT .or. terminationType == J_MAT_TERM_TYPE_NETWORK) then
+                  call reportNeedsMtln(terminationType//' termination')
+               end if
+            end do
+          case default
+            if (this%existsAt(material, J_MAT_MULTIWIRE_TRANSFER_IMPEDANCE)) then
+               call reportNeedsMtln(J_MAT_MULTIWIRE_TRANSFER_IMPEDANCE)
+            end if
+         end select
+      end do
+
+   contains
+      subroutine reportNeedsMtln(feature)
+         character(len=*), intent(in) :: feature
+         character(len=BUFSIZE) :: message
+         write(message, '(A,I0,A)') 'Material ', id, ': '//feature//' needs '//J_GEN_WIRE_FLAVOR// &
+            ' "'//J_GEN_WIRE_FLAVOR_MTLN//'"'
+         call log_msg(LOG_ERROR, 'SMBJSON', trim(message))
+      end subroutine
+   end subroutine
+
    logical function wireEndHasContact(this, elemId, isInitialEnd) result(res)
       ! True when the end of the wire polyline elemId touches something a short termination can
       ! connect to: another wire sharing its coordinate (or the same coordinate elsewhere in its own
@@ -2747,7 +2823,6 @@ contains
          end do
       end if
 
-#ifndef CompileWithMTLN
       ! Classic wire probes refer to the solver node numbering generated above.
       block
          type(json_value), pointer :: allProbes
@@ -2777,7 +2852,6 @@ contains
       do i = 1, size(sonda%collection)
          sonda%len_cor_max = max(sonda%len_cor_max, size(sonda%collection(i)%cordinates))
       end do
-#endif
 
    contains
       function readThinWire(cable) result(res)
@@ -3109,7 +3183,6 @@ contains
          isThinWire = .true.
       end function
 
-#ifndef CompileWithMTLN
       function readWireProbe(p) result(res)
          type(MasSonda_t) :: res
          type(json_value), pointer :: p
@@ -3220,7 +3293,6 @@ contains
             end do
          end do
       end function
-#endif
    end subroutine
 
    function getDomain(this, place, path) result(res)

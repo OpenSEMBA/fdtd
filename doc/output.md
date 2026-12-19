@@ -41,6 +41,17 @@ since it has no reference of its own. In standalone MTLN problems
 (`mtlnProblem`), every conductor is reported, with the outermost ones referred
 to the reference/ground conductor.
 
+The same `wire` probe gives different files with each `general.wireFlavor`
+(see [the input format](fdtdjson.md#general)):
+
+| | `holland` | `mtln` |
+| --- | --- | --- |
+| File name | `R_N_W{axis}_C_s{node}_tm.dat` | `R_N_<probe>_<bundle>.dat` |
+| Columns | Six: `t current delta_voltage plus_voltage minus_voltage voltage_difference` | Time, then one value per conductor |
+| Current sign | Follows the orientation of the wire segment | Positive along the polyline |
+
+Scripts that read wire probes must therefore be adapted when the flavor changes.
+
 ## Volumetric Output
 
 `movie` probes write their files in a directory whose basename is

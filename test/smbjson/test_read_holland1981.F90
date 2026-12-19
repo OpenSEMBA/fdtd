@@ -4,7 +4,7 @@ integer function test_read_holland1981() bind (C) result(err)
 
    implicit none
 
-   character(len=*),parameter :: FILENAME = PATH_TO_TEST_DATA//INPUT_EXAMPLES//'holland1981.fdtd.json'
+   character(len=*),parameter :: FILENAME = PATH_TO_TEST_DATA//INPUT_EXAMPLES//'holland1981_hollandFlavor.fdtd.json'
    type(Parseador_t) :: problem, expected
    type(parser_t) :: parser
    logical :: areSame
@@ -25,6 +25,7 @@ contains
       ! Expected general info.
       ex%general%dt = 30e-12_RKIND
       ex%general%nmax = 1000
+      ex%general%wireFlavor = 'holland'
 
       ! Excected media matrix.
       ex%matriz%totalX = 21

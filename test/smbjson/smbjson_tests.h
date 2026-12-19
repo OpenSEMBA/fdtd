@@ -49,6 +49,13 @@ extern "C" int test_read_background_set();
 extern "C" int test_read_wire_probe_defaults();
 extern "C" int test_read_restart_flush_minutes();
 extern "C" int test_read_restart_flush_default();
+extern "C" int test_read_wire_flavor_default();
+extern "C" int test_read_wire_flavor_holland_valid();
+extern "C" int test_read_wire_flavor_holland_rejects_mtln_problem();
+extern "C" int test_read_wire_flavor_holland_rejects_shielded_multiwire();
+extern "C" int test_read_wire_flavor_holland_rejects_circuit_terminal();
+extern "C" int test_read_wire_flavor_holland_rejects_connector();
+extern "C" int test_read_wire_flavor_holland_rejects_transfer_impedance();
 extern "C" int test_read_nodal_source_resistance_per_meter();
 extern "C" int test_read_nodal_source_total_resistance();
 extern "C" int test_read_nodal_source_zero_length();
@@ -117,6 +124,17 @@ TEST(smbjson, read_mtln)                 { EXPECT_EQ(0, test_read_mtln()); }
 TEST(smbjson, read_large_airplane_mtln)  { EXPECT_EQ(0, test_read_large_airplane_mtln()); }
 TEST(smbjson, read_unshielded_multiwires_multipolar_expansion) {
                                            EXPECT_EQ(0,  test_read_unshielded_multiwires_multipolar_expansion()); }
-#else
-TEST(smbjson, read_holland1981)             { EXPECT_EQ(0, test_read_holland1981()); }
+TEST(smbjson, read_wireFlavor_default_mtln) { EXPECT_EQ(0, test_read_wire_flavor_default()); }
 #endif
+TEST(smbjson, read_holland1981)             { EXPECT_EQ(0, test_read_holland1981()); }
+TEST(smbjson, read_wireFlavor_holland_valid) { EXPECT_EQ(0, test_read_wire_flavor_holland_valid()); }
+TEST(smbjson, read_wireFlavor_holland_rejects_mtlnProblem) {
+                                           EXPECT_EQ(0, test_read_wire_flavor_holland_rejects_mtln_problem()); }
+TEST(smbjson, read_wireFlavor_holland_rejects_shieldedMultiwire) {
+                                           EXPECT_EQ(0, test_read_wire_flavor_holland_rejects_shielded_multiwire()); }
+TEST(smbjson, read_wireFlavor_holland_rejects_circuitTerminal) {
+                                           EXPECT_EQ(0, test_read_wire_flavor_holland_rejects_circuit_terminal()); }
+TEST(smbjson, read_wireFlavor_holland_rejects_connector) {
+                                           EXPECT_EQ(0, test_read_wire_flavor_holland_rejects_connector()); }
+TEST(smbjson, read_wireFlavor_holland_rejects_transferImpedance) {
+                                           EXPECT_EQ(0, test_read_wire_flavor_holland_rejects_transfer_impedance()); }

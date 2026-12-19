@@ -232,13 +232,13 @@ def test_holland_case_checking_number_of_outputs_unshielded(tmp_path):
     assert len(output_probe["current"]) == 11
 
 
-@mtln_skip
 @pytest.mark.wires
 @pytest.mark.probes
 @pytest.mark.termination
 def test_towel_hanger_case_creates_output_probes(tmp_path):
     input_filename = CASES_FOLDER + "towelHanger/towelHanger.fdtd.json"
     solver = FDTD(input_filename, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
+    solver["general"]["wireFlavor"] = "holland"
     solver["general"]["numberOfSteps"] = 1
 
     solver.run()
@@ -1331,7 +1331,6 @@ def test_count_bug(tmp_path):
     assert solver.hasFinishedSuccessfully()
 
 
-@mtln_skip
 def test_wires(tmp_path):
     input_filename = CASES_FOLDER + "observation/wires.fdtd.json"
     solver = FDTD(
@@ -1340,6 +1339,7 @@ def test_wires(tmp_path):
         run_in_folder=tmp_path,
         flags=["-mapvtk"],
     )
+    solver["general"]["wireFlavor"] = "holland"
     solver["general"]["numberOfSteps"] = 1
 
     solver.run()
@@ -1371,10 +1371,10 @@ def test_wires(tmp_path):
     assert line_media_dict[21] == 1
 
 
-@mtln_skip
 def test_wires_collision_Jprobe(tmp_path):
     input_filename = CASES_FOLDER + "observation/wires_collision_Jprobe.fdtd.json"
     solver = FDTD(input_filename=input_filename, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
+    solver["general"]["wireFlavor"] = "holland"
     solver["general"]["numberOfSteps"] = 1
 
     solver.run()
@@ -1387,7 +1387,6 @@ def test_wires_collision_Jprobe(tmp_path):
     assert tag_counts[256] == 4
 
 
-@mtln_skip
 def test_wires_collision(tmp_path):
     input_filename = CASES_FOLDER + "observation/wires_collision.fdtd.json"
     solver = FDTD(
@@ -1396,6 +1395,7 @@ def test_wires_collision(tmp_path):
         run_in_folder=tmp_path,
         flags=["-mapvtk"],
     )
+    solver["general"]["wireFlavor"] = "holland"
     solver["general"]["numberOfSteps"] = 1
 
     solver.run()
@@ -1431,7 +1431,6 @@ def test_wires_collision(tmp_path):
     assert line_media_dict[0.5] == 2  # PEC line
 
 
-@mtln_skip
 def test_wire_x_collision_y(tmp_path):
     input_filename = CASES_FOLDER + "observation/wire_x_collision_y.fdtd.json"
     solver = FDTD(
@@ -1440,6 +1439,7 @@ def test_wire_x_collision_y(tmp_path):
         run_in_folder=tmp_path,
         flags=["-mapvtk"],
     )
+    solver["general"]["wireFlavor"] = "holland"
     solver["general"]["numberOfSteps"] = 1
 
     solver.run()
@@ -1472,10 +1472,10 @@ def test_wire_x_collision_y(tmp_path):
     assert line_media_dict[10] == 2  # Wire extreme
 
 
-@mtln_skip
 def test_wire_x_collision_y_Jprobe(tmp_path):
     input_filename = CASES_FOLDER + "observation/wire_x_collision_y_Jprobe.fdtd.json"
     solver = FDTD(input_filename=input_filename, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
+    solver["general"]["wireFlavor"] = "holland"
     solver["general"]["numberOfSteps"] = 1
 
     solver.run()
@@ -1486,7 +1486,6 @@ def test_wire_x_collision_y_Jprobe(tmp_path):
     assert tag_counts[128] == 4
 
 
-@mtln_skip
 def test_wire_x_collision_z(tmp_path):
     input_filename = CASES_FOLDER + "observation/wire_x_collision_z.fdtd.json"
     solver = FDTD(
@@ -1495,6 +1494,7 @@ def test_wire_x_collision_z(tmp_path):
         run_in_folder=tmp_path,
         flags=["-mapvtk"],
     )
+    solver["general"]["wireFlavor"] = "holland"
     solver["general"]["numberOfSteps"] = 1
 
     solver.run()
@@ -1527,7 +1527,6 @@ def test_wire_x_collision_z(tmp_path):
     assert line_media_dict[10] == 2  # Wire extreme
 
 
-@mtln_skip
 def test_wire_x_long_collision_z(tmp_path):
     input_filename = CASES_FOLDER + "observation/wire_x_long_collision_z.fdtd.json"
     solver = FDTD(
@@ -1536,6 +1535,7 @@ def test_wire_x_long_collision_z(tmp_path):
         run_in_folder=tmp_path,
         flags=["-mapvtk"],
     )
+    solver["general"]["wireFlavor"] = "holland"
     solver["general"]["numberOfSteps"] = 1
 
     solver.run()
@@ -1569,7 +1569,6 @@ def test_wire_x_long_collision_z(tmp_path):
     assert line_media_dict[21] == 2  # Wire extreme
 
 
-@mtln_skip
 def test_wire_y_collision_x(tmp_path):
     input_filename = CASES_FOLDER + "observation/wire_y_collision_x.fdtd.json"
     solver = FDTD(
@@ -1578,6 +1577,7 @@ def test_wire_y_collision_x(tmp_path):
         run_in_folder=tmp_path,
         flags=["-mapvtk"],
     )
+    solver["general"]["wireFlavor"] = "holland"
     solver["general"]["numberOfSteps"] = 1
 
     solver.run()
@@ -1610,7 +1610,6 @@ def test_wire_y_collision_x(tmp_path):
     assert line_media_dict[10] == 2  # Wire extreme
 
 
-@mtln_skip
 def test_wire_y_collision_z(tmp_path):
     input_filename = CASES_FOLDER + "observation/wire_y_collision_z.fdtd.json"
     solver = FDTD(
@@ -1619,6 +1618,7 @@ def test_wire_y_collision_z(tmp_path):
         run_in_folder=tmp_path,
         flags=["-mapvtk"],
     )
+    solver["general"]["wireFlavor"] = "holland"
     solver["general"]["numberOfSteps"] = 1
 
     solver.run()
@@ -1651,7 +1651,6 @@ def test_wire_y_collision_z(tmp_path):
     assert line_media_dict[10] == 2  # Wire extreme
 
 
-@mtln_skip
 def test_wire_z_collision_x(tmp_path):
     input_filename = CASES_FOLDER + "observation/wire_z_collision_x.fdtd.json"
     solver = FDTD(
@@ -1660,6 +1659,7 @@ def test_wire_z_collision_x(tmp_path):
         run_in_folder=tmp_path,
         flags=["-mapvtk"],
     )
+    solver["general"]["wireFlavor"] = "holland"
     solver["general"]["numberOfSteps"] = 1
 
     solver.run()
@@ -1692,7 +1692,6 @@ def test_wire_z_collision_x(tmp_path):
     assert line_media_dict[10] == 2  # Wire extreme
 
 
-@mtln_skip
 def test_wire_z_collision_y(tmp_path):
     input_filename = CASES_FOLDER + "observation/wire_z_collision_y.fdtd.json"
     solver = FDTD(
@@ -1701,6 +1700,7 @@ def test_wire_z_collision_y(tmp_path):
         run_in_folder=tmp_path,
         flags=["-mapvtk"],
     )
+    solver["general"]["wireFlavor"] = "holland"
     solver["general"]["numberOfSteps"] = 1
 
     solver.run()

@@ -36,6 +36,7 @@
     },
     {
       "name": "dbg-nomtln",
+      "displayName": "Deprecated: OFF builds are unsupported (#552)",
       "inherits": "dbg",
       "binaryDir": "build-dbg-nomtln/",
       "cacheVariables": {
@@ -44,6 +45,7 @@
     },
     {
       "name": "rls-nomtln",
+      "displayName": "Deprecated: OFF builds are unsupported (#552)",
       "inherits": "rls",
       "binaryDir": "build-rls-nomtln/",
       "cacheVariables": {
@@ -69,6 +71,7 @@
     },
     {
       "name": "intel-rls-nomtln",
+      "displayName": "Deprecated: OFF builds are unsupported (#552)",
       "inherits": "intel-rls",
       "binaryDir": "build-intel-rls-nomtln/",
       "cacheVariables": {
@@ -103,10 +106,12 @@
     },
     {
       "name": "rls-nomtln",
+      "displayName": "Deprecated: OFF builds are unsupported (#552)",
       "configurePreset": "rls-nomtln"
     },
     {
       "name": "dbg-nomtln",
+      "displayName": "Deprecated: OFF builds are unsupported (#552)",
       "configurePreset": "dbg-nomtln"
     },
     {
@@ -115,6 +120,7 @@
     },
     {
       "name": "intel-rls-nomtln",
+      "displayName": "Deprecated: OFF builds are unsupported (#552)",
       "configurePreset": "intel-rls-nomtln"
     },
     {
