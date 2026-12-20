@@ -362,7 +362,9 @@ contains
 
                allocate (outputs(outputCount)%bulkCurrentProbe)
                  call init_solver_output(outputs(outputCount)%bulkCurrentProbe, lowerBound, upperBound, outputRequestType, &
-                                         domain, outputTypeExtension, control%mpidir, append_to_file=control%resume)
+                                         domain, outputTypeExtension, control%mpidir, append_to_file=control%resume, &
+                                         sweeps=sgg%Sweep, rank=control%layoutnumber, &
+                                         rank_count=max(control%num_procs, 1))
 
             case (LINEINTEGRAL)
                if (domain%domainType /= TIME_DOMAIN) then

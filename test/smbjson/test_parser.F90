@@ -105,6 +105,89 @@ integer function test_parser_read_mesh() bind(C) result(err)
 
 end function
 
+integer function test_parser_tools_get_children() bind(C) result(err)
+   use parser_tools_m, only: json_value_ptr_t, getChildren
+   use smbjson_testingTools_m
+   use json_module
+
+   implicit none
+
+   type(json_core) :: core
+   type(json_value), pointer :: root, emptyArray, numbers
+   type(json_value_ptr_t), dimension(:), allocatable :: children
+   integer :: i, number
+
+   err = 0
+   call core%deserialize(root, '{"empty": [], "numbers": [10, 20, 30, 40, 50]}')
+   if (core%failed()) then
+      call testFails(err, 'Could not deserialize the test JSON')
+      return
+   end if
+
+   call core%get(root, 'empty', emptyArray)
+   children = getChildren(core, emptyArray)
+   call expect_eq_int(err, 0, size(children), 'Empty array must have no children')
+
+   call core%get(root, 'numbers', numbers)
+   children = getChildren(core, numbers)
+   call expect_eq_int(err, 5, size(children), 'Wrong number of children')
+   do i = 1, size(children)
+      call core%get(children(i)%p, number)
+      call expect_eq_int(err, 10*i, number, 'Children must keep their order')
+   end do
+
+   call core%destroy(root)
+end function
+
+integer function test_parser_read_mesh_many_intervals() bind(C) result(err)
+   ! A single cell element with many intervals, as produced for large surfaces.
+   ! Reading it used to cost O(n**2) because each interval was fetched by index
+   ! from a json-fortran linked list.
+   use smbjson_m
+   use smbjson_testingTools_m
+
+   implicit none
+
+   character(len=*), parameter :: FILENAME = 'test_parser_read_mesh_many_intervals.fdtd.json'
+   integer, parameter :: NUMBER_OF_INTERVALS = 100000
+   type(parser_t) :: parser
+   type(mesh_t) :: mesh
+   type(cell_region_t) :: cellRegion
+   logical :: found
+   integer :: fileUnit, i
+   character(len=64) :: line
+
+   err = 0
+
+   open(newunit=fileUnit, file=FILENAME, status='replace', action='write')
+   write(fileUnit, '(a)') '{"mesh": {"elements": [{"id": 1, "type": "cell", "intervals": ['
+   do i = 1, NUMBER_OF_INTERVALS
+      write(line, '(a,i0,a,i0,a)') '[[', i, ', 0, 0], [', i + 1, ', 1, 0]]'
+      if (i < NUMBER_OF_INTERVALS) line = trim(line)//','
+      write(fileUnit, '(a)') trim(line)
+   end do
+   write(fileUnit, '(a)') ']}]}}'
+   close(fileUnit)
+
+   parser = parser_t(FILENAME)
+   mesh = parser%readMesh()
+
+   open(newunit=fileUnit, file=FILENAME, status='old')
+   close(fileUnit, status='delete')
+
+   cellRegion = mesh%getCellRegion(1, found)
+   if (.not. found) then
+      call testFails(err, 'Cell element 1 not found')
+      return
+   end if
+   call expect_eq_int(err, NUMBER_OF_INTERVALS, size(cellRegion%intervals), 'Wrong number of intervals')
+   do i = 1, NUMBER_OF_INTERVALS, NUMBER_OF_INTERVALS/10
+      call expect_eq_int(err, i, cellRegion%intervals(i)%startNode%cell(1), 'Intervals must keep their order')
+   end do
+   call expect_eq_int(err, NUMBER_OF_INTERVALS + 1, &
+      cellRegion%intervals(NUMBER_OF_INTERVALS)%endNode%cell(1), 'Wrong last interval')
+end function
+
 integer function test_parser_read_conformal_volume() bind(C) result(err)
 
    use smbjson_m
