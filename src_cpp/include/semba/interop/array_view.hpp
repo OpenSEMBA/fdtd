@@ -1,5 +1,4 @@
-#ifndef SEMBA_INTEROP_ARRAY_VIEW_HPP
-#define SEMBA_INTEROP_ARRAY_VIEW_HPP
+#pragma once
 
 #include "semba/interop/array_view.h"
 #include "semba/interop/error.hpp"
@@ -123,5 +122,3 @@ private:
 };
 
 } // namespace semba::interop
-
-#endif // SEMBA_INTEROP_ARRAY_VIEW_HPP

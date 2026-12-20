@@ -1,5 +1,4 @@
-#ifndef SEMBA_INTEROP_FORTRAN_STRING_HPP
-#define SEMBA_INTEROP_FORTRAN_STRING_HPP
+#pragma once
 
 #include <cstddef>
 #include <string_view>
@@ -15,5 +14,3 @@ std::string_view from_fortran(const char* chars, std::size_t length) noexcept;
 bool to_fortran(std::string_view text, char* buffer, std::size_t length) noexcept;
 
 } // namespace semba::interop
-
-#endif // SEMBA_INTEROP_FORTRAN_STRING_HPP

@@ -1,5 +1,4 @@
-#ifndef SEMBA_INTEROP_ARRAY_VIEW_H
-#define SEMBA_INTEROP_ARRAY_VIEW_H
+#pragma once
 
 /*
  * C description of a contiguous Fortran array: base address, element type,
@@ -42,5 +41,3 @@ typedef struct semba_array_view {
 #ifdef __cplusplus
 }
 #endif
-
-#endif /* SEMBA_INTEROP_ARRAY_VIEW_H */

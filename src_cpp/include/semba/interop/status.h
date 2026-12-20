@@ -1,5 +1,4 @@
-#ifndef SEMBA_INTEROP_STATUS_H
-#define SEMBA_INTEROP_STATUS_H
+#pragma once
 
 /*
  * Status codes returned by every extern "C" function exposed to Fortran.
@@ -33,5 +32,3 @@ int semba_real_bytes(void);
 #ifdef __cplusplus
 }
 #endif
-
-#endif /* SEMBA_INTEROP_STATUS_H */
