@@ -3,6 +3,14 @@
 
 #ifdef CompileWithMPI
 
+// Use only the MPI C API, without introducing a link dependency on the
+// optional MPI C++ bindings.
+#ifndef MPICH_SKIP_MPICXX
+#define MPICH_SKIP_MPICXX 1
+#endif
+#ifndef OMPI_SKIP_MPICXX
+#define OMPI_SKIP_MPICXX 1
+#endif
 #include <mpi.h>
 
 namespace semba::interop {
