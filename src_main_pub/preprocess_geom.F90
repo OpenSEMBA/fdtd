@@ -6108,8 +6108,8 @@ contains
          type(SGBCMaterialProfile_t), intent(in) :: profile
          integer :: i
          real(kind=rkind) :: sigma, sigmam, eps, mu, th
-         sigma = 0; sigmam = 0; eps = 0; mu = 0, th = 0
-         do i = 1; profile%num_layers
+         sigma = 0; sigmam = 0; eps = 0; mu = 0; th = 0
+         do i = 1, profile%num_layers
             eps = eps + profile%sigma(i)*profile%thickness(i)
             mu = mu + profile%mu(i)*profile%thickness(i)
             sigma = sigma + profile%sigma(i)*profile%thickness(i)
