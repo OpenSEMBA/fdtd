@@ -256,64 +256,6 @@ contains
          if (findloc(sgbc_face_ratios, 0.0, 1) /= 0) contamedia = contamedia - 1
       end if
 
-      ! block
-      !    type(LossyThinSurface_t), pointer :: expanded(:)
-      !    integer :: old_size, lower, extra_lossy, n_lossy, idx, num_layers
-      !    extra_lossy = size(sgbc_new_media)
-      !    if (extra_lossy > 0) then 
-            
-      !       old_size = size(this%LossyThinSurfs%cs)
-      !       if (old_size == 0 .and. .not. associated(this%LossyThinSurfs%cs)) allocate(this%LossyThinSurfs%cs(0))
-      !       lower = lbound(this%LossyThinSurfs%cs, 1)
-      !       allocate(expanded(lower:lower + old_size + extra_lossy - 1))
-      !       expanded(lower:lower + old_size - 1) = this%LossyThinSurfs%cs
-
-      !       n_lossy = 0
-      !       do i = 1, size(conformal_sgbc_surfaces)
-      !          idx = minloc(abs(sgbc_new_media - conformal_sgbc_surfaces(i)%sgbc_profile%material_id),1)
-      !          if (idx == 0) continue
-      !          n_lossy = n_lossy + 1
-      !          num_layers = conformal_sgbc_surfaces(i)%sgbc_profile%num_layers
-      !          expanded(lower + old_size - 1 + n_lossy)%numLayers = num_layers
-      !          ! how many edge ratios are copied to c?
-      !          do j = 1, conformal_sgbc_surfaces(i)%n_edges_media
-      !             if (conformal_sgbc_surfaces(i)%edge_media(j)%ratio == 0) then
-      !                allocate(expanded(lower + old_size  -1 + n_lossy)%c(size(conformal_sgbc_surfaces(i)%edge_media(j)%edges)))    
-      !                do k = 1, size(conformal_sgbc_surfaces(i)%edge_media(j)%edges)
-      !                   expanded(lower + old_size  -1 + n_lossy)%c(k)%Or = conformal_sgbc_surfaces(i)%edge_media(j)%edges(k)%direction
-      !                   expanded(lower + old_size  -1 + n_lossy)%c(k)%xi = conformal_sgbc_surfaces(i)%edge_media(j)%edges(k)%cell(1)
-      !                   expanded(lower + old_size  -1 + n_lossy)%c(k)%yi = conformal_sgbc_surfaces(i)%edge_media(j)%edges(k)%cell(2)
-      !                   expanded(lower + old_size  -1 + n_lossy)%c(k)%zi = conformal_sgbc_surfaces(i)%edge_media(j)%edges(k)%cell(3)
-      !                   expanded(lower + old_size  -1 + n_lossy)%c(k)%xe = conformal_sgbc_surfaces(i)%edge_media(j)%edges(k)%cell(1)
-      !                   expanded(lower + old_size  -1 + n_lossy)%c(k)%ye = conformal_sgbc_surfaces(i)%edge_media(j)%edges(k)%cell(2)
-      !                   expanded(lower + old_size  -1 + n_lossy)%c(k)%ze = conformal_sgbc_surfaces(i)%edge_media(j)%edges(k)%cell(3)
-      !                   select case (conformal_sgbc_surfaces(i)%edge_media(j)%edges(k)%direction)
-      !                   case(E_X)
-      !                      expanded(lower + old_size  -1 + n_lossy)%c(k)%xe = conformal_sgbc_surfaces(i)%edge_media(j)%edges(k)%material_coords(2)
-      !                   case(E_Y)
-      !                      expanded(lower + old_size  -1 + n_lossy)%c(k)%ye = conformal_sgbc_surfaces(i)%edge_media(j)%edges(k)%material_coords(2)
-      !                   case(E_Z)
-      !                      expanded(lower + old_size  -1 + n_lossy)%c(k)%ze = conformal_sgbc_surfaces(i)%edge_media(j)%edges(k)%material_coords(2)
-      !                   end select
-      !                   allocate(expanded(lower + old_size  -1 + n_lossy)%sigma(num_layers),source = conformal_sgbc_surfaces(i)%sgbc_profile%sigma)
-      !                   allocate(expanded(lower + old_size  -1 + n_lossy)%eps(num_layers), source = conformal_sgbc_surfaces(i)%sgbc_profile%eps)
-      !                   allocate(expanded(lower + old_size  -1 + n_lossy)%mu(num_layers), source = conformal_sgbc_surfaces(i)%sgbc_profile%mu)
-      !                   allocate(expanded(lower + old_size  -1 + n_lossy)%sigmam(num_layers), source = conformal_sgbc_surfaces(i)%sgbc_profile%sigmam)
-      !                   allocate(expanded(lower + old_size  -1 + n_lossy)%thk(num_layers), source = conformal_sgbc_surfaces(i)%sgbc_profile%thickness)
-      !                end do
-      !             end if
-      !          end do
-      !       end do
-      !       ! add nc, add "files"
-      !       ! lossy assumes a surface? what happens with a line?
-      !       deallocate(this%LossyThinSurfs%cs)
-      !       this%LossyThinSurfs%cs => expanded
-      !       nullify(expanded)
-      !       this%LossyThinSurfs%length_max = old_size + extra_lossy
-      !    end if 
-      ! end block
-      ! expand lossyThinSurface to hold an additional medium for each sgbc profile that has at least one edge with ratio = 0
-
 
 #ifdef CompileWithMTLN
       contamedia = contamedia + this%mtln%n_unsh

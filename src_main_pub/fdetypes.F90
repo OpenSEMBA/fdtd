@@ -665,7 +665,6 @@ module  FDETYPES_m
       real(kind=rkind), dimension(2) :: material_coords = [0.0, 1.0]
       integer(kind=4) :: edge_region = EDGE_REGION_CONFORMAL
       type(conformal_edge_fields_t) :: region_I_fields, region_II_fields
-      integer(kind=4) :: sgbc_profile_index = 0
    end type
 
    type, public :: face_t
