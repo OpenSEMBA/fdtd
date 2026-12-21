@@ -660,6 +660,11 @@ contains
                i = i + 1
                call getcommandargument(l%chaininput, i, f, l%length, statuse, binaryPath)
                l%opcionespararesumeo = trim(adjustl(l%opcionespararesumeo))//' '//trim(adjustl(l%chain))//' '//trim(adjustl(f))
+               ! The input's general.wireFlavor chooses MTLN or Holland; this switch only picks a Holland variant
+               if (trim(adjustl(l%wiresflavor)) == 'mtln') then
+                  call log_msg(LOG_FATAL, 'MAIN', '-wiresflavor '//trim(adjustl(f))// &
+                     ' needs general.wireFlavor "holland" in the input'); statuse = -1
+               end if
                read (f, '(a)', ERR=3621) l%wiresflavor
                if (trim(adjustl(l%wiresflavor(1:1))) == 'g') l%wiresflavor = 'slanted'
                select case (trim(adjustl(l%wiresflavor)))
@@ -1414,21 +1419,22 @@ contains
       call print11(l%layoutnumber, '&                        sigma=factor * maximum_PML_sigma, depth= # layers ')
       call print11(l%layoutnumber, '-mur1                  : Supplement PMLs with 1st order Mur ABCs           ')
       call print11(l%layoutnumber, '-mur2                  : Supplement PMLs with 2nd order Mur ABCs           ')
-      call print11(l%layoutnumber, '-wiresflavor {holland.or.old} : model for the wires    ')
+      call print11(l%layoutnumber, '-wiresflavor {holland.or.old} : Holland wire variant      ')
+      call print11(l%layoutnumber, '&                        needs general.wireFlavor "holland" in the input')
 #ifdef CompileWithBerengerWires
-      call print11(l%layoutnumber, '-wiresflavor {berenger} : model for the wires    ')
+      call print11(l%layoutnumber, '-wiresflavor {berenger} : Holland wire variant      ')
 #endif
 #ifdef CompileWithSlantedWires
-      call print11 (l%layoutnumber, '-wiresflavor {new/Slanted.or.experimental.or.slanted/transition/semistructured l%precision} : model for the wires    ')   
+      call print11 (l%layoutnumber, '-wiresflavor {new/Slanted.or.experimental.or.slanted/transition/semistructured l%precision} : Holland wire variant      ')   
 #endif
-      call print11(l%layoutnumber, '&                        (default '//trim(adjustl(l%wiresflavor))//')   ')
+      call print11(l%layoutnumber, '&                        (default variant '//trim(adjustl(l%wiresflavor))//')   ')
       call print11(l%layoutnumber, '-notaparrabos          : Do not remove extra double tails at the end of the wires ')
       call print11(l%layoutnumber, '&                        only available for the native format.             ')
       call print11(l%layoutnumber, '-intrawiresimplify     : Disable strict interpretation of .NFDE topology.  ')
       call print11(l%layoutnumber, '&                        Collapse internal parallel wires and create       ')
       call print11(l%layoutnumber, '&                        intra-wire junctions.                             ')
-      call print11(l%layoutnumber, '-nomtlnberenger        : Disables MTLN improvements for Berenger l%wiresflavor')
-      call print11(l%layoutnumber, '-stableradholland             : Automatic correction of radii for Holland l%wiresflavor')
+      call print11(l%layoutnumber, '-nomtlnberenger        : Disables MTLN improvements for Berenger wires')
+      call print11(l%layoutnumber, '-stableradholland             : Automatic correction of radii for Holland wires')
       call print11(l%layoutnumber, '&                        Use only in case of instabilities.  (experimental)')
       call print11(l%layoutnumber, '-groundwires           : Ground wires touching/embedded/crossing PEC/Lossy.')
       call print11(l%layoutnumber, '&                        Use with CAUTION. Revise *Warnings.txt file!      ')
@@ -1450,7 +1456,7 @@ contains
       call print11(l%layoutnumber, '-inductance {ledfelt/berenger/boutayeb} : model for the self-inductance    ')
       call print11(l%layoutnumber, '&                        (default '//trim(adjustl(l%inductance_model))//')   ')
       call print11(l%layoutnumber, '-inductanceorder order : order for the self-inductance calculation for     ')
-      call print11(l%layoutnumber, '&                        slanted wires in experimental l%wiresflavor         ')
+      call print11(l%layoutnumber, '&                        slanted wires in the experimental variant        ')
       write (buff, '(a,i8)') '&                        Default= ', l%inductance_order
       call print11(l%layoutnumber, '-attw   dissipation    : Positive factor (under 1) for stability in wires, ')
       write (buff, '(a,e10.2e3)') '&                        Default= ', l%attfactorw

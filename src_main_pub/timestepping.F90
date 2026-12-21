@@ -1217,6 +1217,7 @@ contains
 #endif
          dtcritico=this%sgg%dt
 #ifdef CompileWithMTLN
+         if (trim(adjustl(this%control%wiresflavor))=='mtln') then
 #ifdef CompileWithMPI
             call MPI_Barrier(SUBCOMM_MPI,ierr)
 #endif
@@ -1227,7 +1228,8 @@ contains
                                 this%media%sggMiEx,this%media%sggMiEy,this%media%sggMiEz,&
                                 this%media%sggMiHx,this%media%sggMiHy,this%media%sggMiHz,&
                                 this%eps0, this%mu0, this%mtln_parsed,this%thereAre%MTLNbundles, dtcritico)
-#else
+         end if
+#endif
          if ((trim(adjustl(this%control%wiresflavor))=='holland') .or. &
             (trim(adjustl(this%control%wiresflavor))=='transition')) then
 #ifdef CompileWithMPI
@@ -1317,7 +1319,6 @@ contains
             end if
          end if
 #endif
-#endif
 #ifdef CompileWithMPI
          !!!synchronizes the critical dt
          newdtcritico = 0.0_RKIND_TIME
@@ -1329,11 +1330,11 @@ contains
             if ((this%control%layoutnumber==0).and.this%control%verbose) call log_msg(LOG_INFO, 'SOLVER', buff)
          else
             if (.not.(this%control%resume.and.this%control%permitscaling)) then !do not abort, only warn if permittivity scaling
-#ifdef CompileWithMTLN
-               write(buff,'(a,e10.2e3)')  'Possibly UNSTABLE dt, make dt < ',dtcritico
-#else
-               write(buff,'(a,e10.2e3)')  'Possibly UNSTABLE dt, decrease wire radius, number of parallel WIREs, use -stableradholland or make dt < ',dtcritico
-#endif
+               if (trim(adjustl(this%control%wiresflavor))=='mtln') then
+                  write(buff,'(a,e10.2e3)')  'Possibly UNSTABLE dt, make dt < ',dtcritico
+               else
+                  write(buff,'(a,e10.2e3)')  'Possibly UNSTABLE dt, decrease wire radius, number of parallel WIREs, use -stableradholland or make dt < ',dtcritico
+               end if
                if (this%control%layoutnumber==0) call log_msg(LOG_ERROR, 'SOLVER', buff)
             else
                write(buff,'(a,e10.2e3)')  'Resume and Pscaling with wires. Possibly UNSTABLE dt, decrease wire radius, number of parallel WIREs: dt is over ',dtcritico
@@ -3004,8 +3005,10 @@ contains
       character(len=bufsize) :: buff
 
 #ifdef CompileWithMTLN
-      call AdvanceWiresE_mtln(this%sgg,this%Idxh,this%Idyh,this%Idzh,this%eps0,this%mu0)
-#else 
+      if (trim(adjustl(this%control%wiresflavor))=='mtln') then
+         call AdvanceWiresE_mtln(this%sgg,this%Idxh,this%Idyh,this%Idzh,this%eps0,this%mu0)
+      end if
+#endif
 
       if (( (trim(adjustl(this%control%wiresflavor))=='holland') .or. &
             (trim(adjustl(this%control%wiresflavor))=='transition'))) then
@@ -3024,10 +3027,9 @@ contains
 #endif
 #ifdef CompileWithSlantedWires
       if((trim(adjustl(this%control%wiresflavor))=='slanted').or.(trim(adjustl(this%control%wiresflavor))=='semistructured')) then
-         call AdvanceWiresE_Slanted(this%sgg,this%n) 
+         call AdvanceWiresE_Slanted(this%sgg,this%n)
       end if
 #endif
-#endif   
 
    end subroutine
 

@@ -216,30 +216,33 @@ contains
 
 
 #ifdef CompileWithMTLN
-      block
-         type(mtln_solver_t), pointer :: mtln_solver
-         integer :: i, j
-         mtln_solver => GetSolverPtr()
-         if (.not. allocated(mtln_solver%bundles)) then
-            if (control%layoutnumber == 0) then
-               call log_msg(LOG_WARN, 'OUTPUT', 'mtln solver has not bundles allocated. No MTLN bundle requests were found.')
+      ! Only an MTLN run has MTLN probes: a Holland run gets no false warning
+      if (trim(adjustl(control%wiresflavor)) == 'mtln') then
+         block
+            type(mtln_solver_t), pointer :: mtln_solver
+            integer :: i, j
+            mtln_solver => GetSolverPtr()
+            if (.not. allocated(mtln_solver%bundles)) then
+               if (control%layoutnumber == 0) then
+                  call log_msg(LOG_WARN, 'OUTPUT', 'mtln solver has not bundles allocated. No MTLN bundle requests were found.')
+               end if
+            else if (size(mtln_solver%bundles) == 0) then
+               if (control%layoutnumber == 0) then
+                  call log_msg(LOG_WARN, 'OUTPUT', 'mtln solver has not bundles registered. No MTLN bundle requests were found.')
+               end if
+            else
+               mtlnObservationExist: do i = 1, size(mtln_solver%bundles)
+                  if (.not. allocated(mtln_solver%bundles(i)%probes)) cycle
+                  do j = 1, size(mtln_solver%bundles(i)%probes)
+                     if (mtln_solver%bundles(i)%probes(j)%output_writer_rank >= 0) then
+                        thereAreMtlnObservations = .true.
+                        exit mtlnObservationExist
+                     end if
+                  end do
+               end do mtlnObservationExist
             end if
-         else if (size(mtln_solver%bundles) == 0) then
-            if (control%layoutnumber == 0) then
-               call log_msg(LOG_WARN, 'OUTPUT', 'mtln solver has not bundles registered. No MTLN bundle requests were found.')
-            end if
-         else
-            mtlnObservationExist: do i = 1, size(mtln_solver%bundles)
-               if (.not. allocated(mtln_solver%bundles(i)%probes)) cycle
-               do j = 1, size(mtln_solver%bundles(i)%probes)
-                  if (mtln_solver%bundles(i)%probes(j)%output_writer_rank >= 0) then
-                     thereAreMtlnObservations = .true.
-                     exit mtlnObservationExist
-                  end if
-               end do
-            end do mtlnObservationExist
-         end if
-      end block
+         end block
+      end if
 #endif
 
       call choose_flush_steps(sgg, control)
