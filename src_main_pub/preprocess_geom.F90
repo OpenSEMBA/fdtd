@@ -5518,7 +5518,7 @@ contains
          allocate(countedProfiles(size(conformal_sgbc_media)), source = 0)
          do i = 1, ubound(conformal_sgbc_media,1)
             do j = 1, ubound(conformal_sgbc_media(i)%edge_media,1)
-               if (eq_ratio(0.0, conformal_sgbc_media(i)%edge_media(j)%ratio, EDGE_RATIO_EQ_TOLERANCE)) then 
+               if (eq_ratio(0.0_rkind, conformal_sgbc_media(i)%edge_media(j)%ratio, EDGE_RATIO_EQ_TOLERANCE)) then 
                   if (.not. profileHasBeenCounted(countedProfiles, conformal_sgbc_media(i)%sgbc_profile%material_id)) &
                      countedProfiles(i) = conformal_sgbc_media(i)%sgbc_profile%material_id
                   exit
