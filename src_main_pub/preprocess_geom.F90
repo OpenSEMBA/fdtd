@@ -5988,12 +5988,6 @@ contains
                ! PEC/SGBC junction and, importantly, avoids creating an SGBC
                ! state that is not connected to the selected Yee face.
                if (sgg%Med(existing_face_media)%Priority > sgg%Med(face_media)%Priority) cycle
-               ! if (cell(1) < bbox%xi) bbox%xi = cell(1)
-               ! if (cell(1) > bbox%xe) bbox%xe = cell(1)
-               ! if (cell(2) < bbox%yi) bbox%yi = cell(2)
-               ! if (cell(2) > bbox%ye) bbox%ye = cell(2)
-               ! if (cell(3) < bbox%zi) bbox%zi = cell(3)
-               ! if (cell(3) > bbox%ze) bbox%ze = cell(3)
 
                select case(conformal_media%face_media(j)%faces(k)%direction)
                case(F_X)
@@ -6057,7 +6051,6 @@ contains
 
          do j = 1, conformal_media%n_edges_media
             if (conformal_media%edge_media(j)%ratio /= 0) then
-            ! if (conformal_media%edge_media(j)%ratio /= 0 .or. conformal_media%edge_media(j)%is_two_sided) then
                edge_media = num_media + minloc(abs(edge_ratios - conformal_media%edge_media(j)%ratio),1)
                sgg%Med(edge_media)%Is%ConformalPEC = .not. is_sgbc
                sgg%Med(edge_media)%Is%ConformalSGBC = is_sgbc
@@ -6082,38 +6075,16 @@ contains
                   edge_media = num_media + size(edge_ratios) + findloc(sgbc_media, conformal_media%sgbc_profile%material_id, 1)
                   sgg%Med(edge_media)%Is%ConformalPEC = .false.
                   sgg%Med(edge_media)%Is%ConformalSGBC = .false.
-                  sgg%Med(edge_media)%Is%SGBC = .true.
+                  sgg%Med(edge_media)%Is%SGBC = .false.
                   sgg%Med(edge_media)%Is%Needed = .true.
                   sgg%Med(edge_media)%Is%Lossy = .true.
-                  sgg%Med(contamedia)%Is%dielectric = .false.
+                  sgg%Med(edge_media)%Is%dielectric = .false.
 
                   if (type == isVolume) sgg%Med(edge_media)%Is%Volume = .TRUE.
                   if (type == isSurface) sgg%Med(edge_media)%Is%Surface = .TRUE.
 
                   sgg%Med(edge_media)%Priority = prior_CS
-
-                  sgbc_layers = conformal_media%sgbc_profile%num_layers
-                  allocate(sgg%Med(edge_media)%multiport(1))
-                  allocate(sgg%Med(edge_media)%Multiport(1)%epr(1:sgbc_layers), &
-                           sgg%Med(edge_media)%Multiport(1)%mur(1:sgbc_layers), &
-                           sgg%Med(edge_media)%Multiport(1)%sigma(1:sgbc_layers), &
-                           sgg%Med(edge_media)%Multiport(1)%sigmam(1:sgbc_layers), &
-                           sgg%Med(edge_media)%Multiport(1)%width(1:sgbc_layers))
-                  sgg%Med(edge_media)%Multiport(1)%numLayers = sgbc_layers
-                  sgg%Med(edge_media)%Multiport(1)%Multiportdir = ISlant
-                  do n = 1, sgbc_layers
-                     ! something for layer inversion depending on direction?
-                     sgg%Med(edge_media)%Multiport(1)%epr(n)    = conformal_media%sgbc_profile%eps(n)/Eps0
-                     sgg%Med(edge_media)%Multiport(1)%mur(n)    = conformal_media%sgbc_profile%mu(n)/mu0
-                     sgg%Med(edge_media)%Multiport(1)%sigma(n)  = conformal_media%sgbc_profile%Sigma(n)
-                     sgg%Med(edge_media)%Multiport(1)%sigmam(n) = abs(conformal_media%sgbc_profile%Sigmam(n))
-                     sgg%Med(edge_media)%Multiport(1)%width(n)  = conformal_media%sgbc_profile%thickness(n)
-                  end do
-                  sgg%Med(edge_media)%Priority = prior_CS
-                  sgg%Med(edge_media)%Epr =  conformal_media%sgbc_profile%eps(1)/Eps0
-                  sgg%Med(edge_media)%Mur = conformal_media%sgbc_profile%mu(1)/mu0
-                  sgg%Med(edge_media)%Sigma = conformal_media%sgbc_profile%Sigma(1)
-                  sgg%Med(edge_media)%SigmaM = abs(conformal_media%sgbc_profile%Sigmam(1))
+                  call fillMediaWithEffectiveProperties(sgg%Med(edge_media), conformal_media%sgbc_profile)
                else
                   edge_media = 0
                end if
@@ -6190,9 +6161,23 @@ contains
          end do
       end subroutine
 
-      subroutine filterAcceptedEdges()
-
-
+      subroutine fillMediaWithEffectiveProperties(media, profile)
+         type(MediaData_t), intent(inout) :: media
+         type(SGBCMaterialProfile_t), intent(in) :: profile
+         integer :: i
+         real(kind=rkind) :: sigma, sigmam, eps, mu, th
+         sigma = 0; sigmam = 0; eps = 0; mu = 0, th = 0
+         do i = 1; profile%num_layers
+            eps = eps + profile%sigma(i)*profile%thickness(i)
+            mu = mu + profile%mu(i)*profile%thickness(i)
+            sigma = sigma + profile%sigma(i)*profile%thickness(i)
+            sigmam = sigmam + profile%sigma(i)*profile%thickness(i)
+            th = th + profile%thickness(i)
+         end do
+         media%Epr =  eps/(th*Eps0)
+         media%Mur = mu/(th*mu0)
+         media%Sigma = sigma/th
+         media%SigmaM = abs(sigmam)/th
       end subroutine
 
       subroutine addUndetectedBorderFaces(sgg, media, conformal_media, num_media, edge_ratios, side_map)
