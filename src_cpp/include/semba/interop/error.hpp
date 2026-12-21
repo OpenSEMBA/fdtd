@@ -1,5 +1,4 @@
-#ifndef SEMBA_INTEROP_ERROR_HPP
-#define SEMBA_INTEROP_ERROR_HPP
+#pragma once
 
 #include "semba/interop/status.h"
 
@@ -62,5 +61,3 @@ int guard(Body&& body) noexcept
 }
 
 } // namespace semba::interop
-
-#endif // SEMBA_INTEROP_ERROR_HPP

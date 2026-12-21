@@ -19,6 +19,28 @@ module parser_tools_m
 
 contains
 
+   function getChildren(core, parent) result(children)
+      ! json-fortran stores children as a linked list, so get_child(parent, i, child)
+      ! walks up to i nodes. Looping over it by index costs O(n**2), which dominates
+      ! parsing of large meshes. This walks the list once and returns the children
+      ! in order, so callers can index them in O(1).
+      type(json_core), intent(inout) :: core
+      type(json_value), pointer, intent(in) :: parent
+      type(json_value_ptr_t), dimension(:), allocatable :: children
+      type(json_value), pointer :: child, next
+      integer :: i
+
+      allocate(children(core%count(parent)))
+      if (size(children) == 0) return
+
+      call core%get_child(parent, child)
+      do i = 1, size(children)
+         children(i)%p => child
+         call core%get_next(child, next)
+         child => next
+      end do
+   end function
+
    function getIntervalsInCellRegions(cellRegions, cellType) result (intervals)
       type(cell_region_t), dimension(:), intent(in) :: cellRegions
       integer, intent(in), optional :: cellType

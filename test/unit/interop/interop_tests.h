@@ -1,5 +1,4 @@
-#ifndef INTEROP_TESTS_H
-#define INTEROP_TESTS_H
+#pragma once
 
 #include <gtest/gtest.h>
 
@@ -169,5 +168,3 @@ TEST(interop, fortran_communicator_converts_to_cpp)
     EXPECT_EQ(0, test_interop_mpi_comm());
 }
 #endif
-
-#endif // INTEROP_TESTS_H

@@ -1,5 +1,4 @@
-#ifndef SEMBA_INTEROP_MPI_COMM_HPP
-#define SEMBA_INTEROP_MPI_COMM_HPP
+#pragma once
 
 #ifdef CompileWithMPI
 
@@ -39,5 +38,3 @@ inline MPI_Fint comm_to_fortran(MPI_Comm comm) noexcept
 } // namespace semba::interop
 
 #endif // CompileWithMPI
-
-#endif // SEMBA_INTEROP_MPI_COMM_HPP

@@ -1,5 +1,4 @@
-#ifndef SEMBA_INTEROP_REAL_HPP
-#define SEMBA_INTEROP_REAL_HPP
+#pragma once
 
 namespace semba {
 
@@ -12,5 +11,3 @@ using real_t = float;
 #endif
 
 } // namespace semba
-
-#endif // SEMBA_INTEROP_REAL_HPP
