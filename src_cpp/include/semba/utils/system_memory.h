@@ -1,5 +1,4 @@
-#ifndef SEMBA_UTILS_SYSTEM_MEMORY_H
-#define SEMBA_UTILS_SYSTEM_MEMORY_H
+#pragma once
 
 /*
  * C ABI of semba::utils::read_system_memory, used by systemMemory_m. The
@@ -36,5 +35,3 @@ int semba_host_name(char* buffer, size_t length);
 #ifdef __cplusplus
 }
 #endif
-
-#endif /* SEMBA_UTILS_SYSTEM_MEMORY_H */

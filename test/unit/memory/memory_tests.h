@@ -1,5 +1,4 @@
-#ifndef MEMORY_TESTS_H
-#define MEMORY_TESTS_H
+#pragma once
 
 #include <gtest/gtest.h>
 
@@ -218,5 +217,3 @@ TEST(memory_cpp, system_probe)
     EXPECT_EQ(memory.availableBytes, roundTrip.availableBytes);
     EXPECT_EQ(memory.processLimitBytes, roundTrip.processLimitBytes);
 }
-
-#endif // MEMORY_TESTS_H

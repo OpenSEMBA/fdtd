@@ -1,5 +1,4 @@
-#ifndef SEMBA_UTILS_FILESYSTEM_HPP
-#define SEMBA_UTILS_FILESYSTEM_HPP
+#pragma once
 
 #include "semba/utils/filesystem.h"
 
@@ -17,5 +16,3 @@ void remove_file(const std::filesystem::path& path);
 void replace_file(const std::filesystem::path& source, const std::filesystem::path& target);
 
 } // namespace semba::utils
-
-#endif // SEMBA_UTILS_FILESYSTEM_HPP

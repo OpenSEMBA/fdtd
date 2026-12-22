@@ -1,5 +1,4 @@
-#ifndef SEMBA_REPORT_LOGGER_HPP
-#define SEMBA_REPORT_LOGGER_HPP
+#pragma once
 
 #include "semba/report/log.h"
 
@@ -95,5 +94,3 @@ Logger& logger();
 void log(Level level, std::string_view origin, std::string_view message);
 
 } // namespace semba::report
-
-#endif // SEMBA_REPORT_LOGGER_HPP

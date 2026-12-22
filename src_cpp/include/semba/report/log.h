@@ -1,5 +1,4 @@
-#ifndef SEMBA_REPORT_LOG_H
-#define SEMBA_REPORT_LOG_H
+#pragma once
 
 /*
  * C ABI of the solver log (semba::report::Logger), called from Report_m
@@ -76,5 +75,3 @@ void semba_report_print(const char* message, size_t message_length, int to_conso
 #ifdef __cplusplus
 }
 #endif
-
-#endif /* SEMBA_REPORT_LOG_H */

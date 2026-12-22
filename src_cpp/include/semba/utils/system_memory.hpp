@@ -1,5 +1,4 @@
-#ifndef SEMBA_UTILS_SYSTEM_MEMORY_HPP
-#define SEMBA_UTILS_SYSTEM_MEMORY_HPP
+#pragma once
 
 #include "semba/utils/system_memory.h"
 
@@ -34,5 +33,3 @@ SystemMemory from_c(const semba_system_memory_t& memory);
 semba_system_memory_t to_c(const SystemMemory& memory);
 
 } // namespace semba::utils
-
-#endif // SEMBA_UTILS_SYSTEM_MEMORY_HPP

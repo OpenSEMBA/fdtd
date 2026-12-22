@@ -1,5 +1,4 @@
-#ifndef REPORT_TESTS_H
-#define REPORT_TESTS_H
+#pragma once
 
 #include <gtest/gtest.h>
 
@@ -202,5 +201,3 @@ TEST(report, log_msg_sets_fatal_error) {
 TEST(report, print11_writes_report) {
     EXPECT_EQ(0, test_print11_writes_report());
 }
-
-#endif // REPORT_TESTS_H

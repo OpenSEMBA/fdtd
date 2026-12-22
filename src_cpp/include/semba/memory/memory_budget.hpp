@@ -1,5 +1,4 @@
-#ifndef SEMBA_MEMORY_MEMORY_BUDGET_HPP
-#define SEMBA_MEMORY_MEMORY_BUDGET_HPP
+#pragma once
 
 #include "semba/memory/memory_budget.h"
 #include "semba/utils/system_memory.hpp"
@@ -46,5 +45,3 @@ MemoryVerdict from_c(const semba_memory_verdict_t& verdict);
 semba_memory_verdict_t to_c(const MemoryVerdict& verdict);
 
 } // namespace semba::memory
-
-#endif // SEMBA_MEMORY_MEMORY_BUDGET_HPP

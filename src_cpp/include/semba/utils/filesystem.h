@@ -1,5 +1,4 @@
-#ifndef SEMBA_UTILS_FILESYSTEM_H
-#define SEMBA_UTILS_FILESYSTEM_H
+#pragma once
 
 /*
  * C ABI of semba::utils filesystem operations, used by directoryUtils_m.
@@ -29,5 +28,3 @@ int semba_fs_replace_file(const char* source, size_t source_length,
 #ifdef __cplusplus
 }
 #endif
-
-#endif /* SEMBA_UTILS_FILESYSTEM_H */

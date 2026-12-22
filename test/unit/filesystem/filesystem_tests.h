@@ -1,5 +1,4 @@
-#ifndef FILESYSTEM_TESTS_H
-#define FILESYSTEM_TESTS_H
+#pragma once
 
 #include <gtest/gtest.h>
 
@@ -100,5 +99,3 @@ TEST_F(FilesystemTest, c_interface_takes_blank_padded_fortran_paths)
     const std::string target = (folder_ / "target").string();
     EXPECT_EQ(SEMBA_ERR_IO, semba_fs_replace_file(missing.data(), missing.size(), target.data(), target.size()));
 }
-
-#endif // FILESYSTEM_TESTS_H

@@ -1,5 +1,4 @@
-#ifndef SEMBA_MEMORY_MEMORY_BUDGET_H
-#define SEMBA_MEMORY_MEMORY_BUDGET_H
+#pragma once
 
 /*
  * C ABI of semba::memory, used by memoryBudget_m. The verdict layout matches
@@ -50,5 +49,3 @@ void semba_format_memory_verdict_message(const semba_memory_verdict_t* verdict,
 #ifdef __cplusplus
 }
 #endif
-
-#endif /* SEMBA_MEMORY_MEMORY_BUDGET_H */
