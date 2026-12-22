@@ -13,7 +13,7 @@
             {
                 "id": 1,
                 "type": "conformal",
-                "subtype": "surface",
+                "subtype": "volume",
                 "intervals": [],
                 "coordinates": [
                     {"id": 1, "relativePosition": [2.0, 2.0, 2.0]},
@@ -95,6 +95,6 @@
         }
     ],
     "materialAssociations": [
-        {"materialId": 3, "elementIds": [3]}
+        {"materialId": 1, "elementIds": [1]}
     ]
 }
