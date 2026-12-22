@@ -237,7 +237,7 @@ add_library(semba-reports
 	"src_main_pub/parallelInfo.F90"
 	"src_main_pub/snapxdmf.F90"
 )
-target_link_libraries(semba-reports semba-types fdtd-utils XDMF::HDF5 ${MPI_Fortran_LIBRARIES})
+target_link_libraries(semba-reports semba-types fdtd-utils semba-cpp XDMF::HDF5 ${MPI_Fortran_LIBRARIES})
 
 if(SEMBA_FDTD_ENABLE_SMBJSON)
 	add_subdirectory(src_json_parser)

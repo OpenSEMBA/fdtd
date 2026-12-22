@@ -153,16 +153,10 @@ contains
 #endif
 
    if (this%l%layoutnumber==0) then
-         my_iostat=0
-   3443  if(my_iostat /= 0) write(*,FMT='(a)',advance='no'), '.' 
-         open(11, file='SEMBA_FDTD_temp.log',err=3443,iostat=my_iostat,action='write')
-         write (11,*) '!END'
-         close (11,status='delete')
-         my_iostat=0
-   3447  if(my_iostat /= 0) write(*,FMT='(a)',advance='no'), '.' !!if(my_iostat /= 0) print '(i5,a1,i4,2x,a)',3447,'.',this%l%layoutnumber,'SEMBA_FDTD_temp.log' 
-         open(11, file='SEMBA_FDTD_temp.log',err=3447,iostat=my_iostat,status='new',action='write')
+         ! The credits go to a temporary log until the report file is known.
+         call open_report_file('SEMBA_FDTD_temp.log', .false.)
          call print_credits(this%l)
-         close (11)
+         call close_report_file()
    end if
 
 #ifdef CompileWithMPI
@@ -183,7 +177,7 @@ contains
       call get_secnds(this%time_comienzo)
       !temporarily until later
       if (this%l%layoutnumber == 0) then
-         open(11, file='SEMBA_FDTD_temp.log',position='append')
+         call open_report_file('SEMBA_FDTD_temp.log', .true.)
          this%l%file11isopen=.true.
       end if
       !

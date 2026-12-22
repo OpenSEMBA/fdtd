@@ -85,7 +85,7 @@ The project compiles into layered static libraries linked into the final
 executable:
 
 ```
-semba-cpp         C++ components and the Fortran/C++ interop helpers
+semba-cpp         C++ components (log, filesystem, memory budget) and interop helpers
 semba-types       FDTD/NFDE/MTLN/conformal type definitions
 semba-reports     error reporting
 smbjson           JSON input parser (optional)
@@ -129,7 +129,8 @@ semba-fdtd        executable entry point
   see `doc/output.md`
 - Test data and example cases live under `testData/`
 - **Logs**: warnings, errors, diagnostics and fatal aborts go through
-  `log_msg` in `Report_m` (`LOG_FATAL` replaces the removed `StopOnError`);
+  `log_msg` in `Report_m`, a Fortran wrapper over the C++ logger in
+  `src_cpp/report` (`LOG_FATAL` replaces the removed `StopOnError`);
   see `doc/logging.md`
 
 ### Optional Features and Conditional Compilation

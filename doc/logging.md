@@ -1,8 +1,13 @@
 # Solver logging
 
 This page describes how semba-fdtd reports warnings, errors and diagnostic
-messages, and how to add new ones. The implementation lives in
-`Report_m` (`src_main_pub/errorreport.F90`).
+messages, and how to add new ones. The log is implemented in C++ by
+`semba::report::Logger` (`src_cpp/report/logger.cpp`). Fortran code calls it
+through `Report_m` (`src_main_pub/errorreport.F90`), so both languages write
+to the same console, report file and warnings files.
+
+From C++, use `semba::report::log(Level::warn, "ORIGIN", message)`.
+`Level::fatal` writes the message and stops every rank, like `LOG_FATAL`.
 
 ## Summary
 
@@ -60,7 +65,7 @@ flowchart LR
     F -- yes --> FE[(fatalerror = .true.)]
     L --> FMT["log_line()<br/>[n=step] [ORIGIN] LEVEL: msg"]
     FMT --> PFX["prefix rank<br/>(rank/nprocs)"]
-    PFX --> U17[("unit 17<br/>&lt;root&gt;&lt;rank&gt;_tmpWarnings.txt<br/>(only while open)")]
+    PFX --> U17[("&lt;root&gt;&lt;rank&gt;_tmpWarnings.txt<br/>(only while open)")]
     PFX --> ERR[(stderr)]
 
     S -->|"set_log_step(n)"| STEP[(logStep)]
@@ -87,9 +92,9 @@ sequenceDiagram
     participant FS as Files
 
     Sw->>Rep: INITWARNINGFILE
-    Rep->>FS: open unit 17 = <root><rank>_tmpWarnings.txt
+    Rep->>FS: open <root><rank>_tmpWarnings.txt
     Pre->>Rep: log_msg(LOG_ERROR, 'SMBJSON', ...)
-    Rep->>FS: "(1/4) [SMBJSON] ERROR: ..." on unit 17 and stderr
+    Rep->>FS: "(1/4) [SMBJSON] ERROR: ..." on the warnings file and stderr
     TS->>Rep: CLOSEWARNINGFILE
     Rep->>FS: rank 0 merges every _tmpWarnings.txt into <root>_Warnings.txt
     Rep-->>TS: fatalerror reduced over all ranks
@@ -128,7 +133,7 @@ not compiled in, it reports `OpenMP threads per process: 1 (OpenMP not enabled)`
 |---|---|---|
 | `<root><rank>_tmpWarnings.txt` | `log_msg` on every rank | Per-rank messages before the time loop. They are left on disk if the run aborts. |
 | `<root>_Warnings.txt` | `CLOSEWARNINGFILE` on rank 0 | Merged messages from every rank |
-| `<root>_Report.txt` | `print11` on rank 0 | Human-oriented run report: banners, configuration, progress |
+| `<root>_Report.txt` | `print11` on rank 0 | Human-oriented run report: banners, configuration, progress. Fortran opens it with `open_report_file` and writes report-only lines with `write_report_line`; do not write to unit 11. |
 | stderr | `log_msg` on every rank | Every leveled message, including those emitted inside the time loop |
 | stdout | `print11` | Same content as `_Report.txt` while printing is on (`OnPrint` / `OffPrint`) |
 

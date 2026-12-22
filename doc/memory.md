@@ -5,6 +5,13 @@ about to allocate with the memory available to each process.  If the run does
 not fit, it stops through `log_msg(LOG_FATAL, 'MEMORY', ...)` with a message
 showing the required and available amounts.
 
+The check itself, its MPI reductions and its messages are implemented in C++
+(`semba::memory` in `src_cpp/memory`, and the operating-system probe
+`semba::utils::read_system_memory` in `src_cpp/utils`). `memoryBudget_m`
+estimates the solver arrays from the Fortran types and calls
+`check_memory_budget`, which forwards to C++. C++ components call
+`semba::memory::check_memory_budget` directly.
+
 ## Checkpoints
 
 The check is split into the allocation groups that own the corresponding
