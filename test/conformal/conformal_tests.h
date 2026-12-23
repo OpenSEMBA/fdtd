@@ -36,8 +36,8 @@ extern "C" int test_conformal_edge_next_cell();
 extern "C" int test_conformal_pec_media_raytracing();
 extern "C" int test_conformal_filling_closed_corner();
 extern "C" int test_conformal_filling_block_and_corner();
-extern "C" int test_conformal_pec_media();
-extern "C" int test_conformal_pec_corner();
+// extern "C" int test_conformal_pec_media();
+// extern "C" int test_conformal_pec_corner();
 extern "C" int test_conformal_edges_from_contour_inside();
 extern "C" int test_conformal_ownership_classify_faces();
 extern "C" int test_conformal_ownership_classify_edges();
@@ -93,9 +93,6 @@ TEST(conformal, conformal_edges_from_contour_inside)            { EXPECT_EQ(0, t
 // TEST(conformal, conformal_sgbc_geometry_winding)               { EXPECT_EQ(0, test_conformal_sgbc_geometry_winding()); }
 // TEST(conformal, conformal_sgbc_rejects_unsplit_geometry)       { EXPECT_EQ(0, test_conformal_sgbc_rejects_unsplit_geometry()); }
 TEST(conformal, conformal_sgbc_strip_closes_pec_split)         { EXPECT_EQ(0, test_conformal_sgbc_strip_closes_pec_split()); }
-
-// TEST(conformal, conformal_pec_corner)        { EXPECT_EQ(0, test_conformal_pec_corner()); }
-// TEST(conformal, conformal_pec_media)        { EXPECT_EQ(0, test_conformal_pec_media()); }
 
 // MPI ownership of conformal time-loop features (#521).
 TEST(conformal, ownership_classify_faces)  { EXPECT_EQ(0, test_conformal_ownership_classify_faces()); }

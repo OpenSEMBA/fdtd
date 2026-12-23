@@ -8,7 +8,6 @@ add_library (conformal_test_fortran
     "test_filling.F90"
     "test_conformal_sgbc.F90"
     "test_mpi_ownership.F90"
-    # "test_pec_volume.F90"
 )
 
 
