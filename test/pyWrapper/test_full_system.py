@@ -1,6 +1,7 @@
 from test.utils.utils import *
 from typing import Dict
 from pathlib import Path
+import copy
 import os
 from sys import platform
 from scipy import signal
@@ -1020,6 +1021,183 @@ def test_sgbc_shielding_effectiveness(tmp_path):
 
     assert np.allclose(fdtd_s21_db, anal_s21_db, rtol=0.05)
 
+@pytest.mark.sgbc
+@pytest.mark.probes
+@pytest.mark.conformal
+def test_conformal_sgbc_shielding_effectiveness(tmp_path):
+    """Verify SGBC transmission agrees with the analytical slab response for a SGBC square parallel to but not alinged with a grid plane."""
+    def generate_debug_data():
+        plt.figure()
+        plt.plot(f, 20 * np.log10(np.abs(fdtd_s21)), ".-", label="FDTD S21")
+        plt.plot(f, 20 * np.log10(np.abs(slab.s[:, 0, 1])), ".-", label="Analytical S21")
+        plt.grid(which="both")
+        plt.xlim(f[0], f[-1])
+        plt.xscale("log")
+        plt.legend()
+        plt.savefig(tmp_path / "sgbc_s21_comparison.png")
+        plt.close()
+
+    fn = CASES_FOLDER + "conformal/shieldingEffectiveness.fdtd.json"
+    solver = FDTD(fn, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
+
+    solver.run()
+
+    # FDTD results
+    back = Probe(_get_solved_probe_folder(solver, "back"))
+
+    t = back.data["time"]
+    dt = t[1] - t[0]
+    fq = fftfreq(len(t)) / dt
+    INC = fft(back.data["incident"])
+    BACK = fft(back.data["field"])
+    S21 = BACK / INC
+
+    fmin = 8e6
+    fmax = 1e9
+    idx_min = (np.abs(fq - fmin)).argmin()
+    idx_max = (np.abs(fq - fmax)).argmin()
+    f = fq[idx_min:idx_max]
+    fdtd_s21 = S21[idx_min:idx_max]
+
+    # Analytical results
+    from skrf.media import Freespace
+    from skrf.frequency import Frequency
+    import scipy.constants
+
+    freq = Frequency.from_f(f, unit="Hz")
+    air = Freespace(freq)
+
+    sigma = 100
+    width = 10e-3
+    mat_ep_r = 1 + sigma / (1j * freq.w * scipy.constants.epsilon_0)
+    conductive_material = Freespace(freq, ep_r=mat_ep_r)
+
+    slab = air.thru() ** conductive_material.line(width, unit="m") ** air.thru()
+
+    if is_debugging():
+        generate_debug_data()
+
+    fdtd_s21_db = 20 * np.log10(np.abs(fdtd_s21))
+    anal_s21_db = 20 * np.log10(np.abs(slab.s[:, 0, 1]))
+
+    assert np.allclose(fdtd_s21_db, anal_s21_db, rtol=0.05)
+
+def _sgbc_resistances(tmp_path, angle, filename):
+    setNgspice(tmp_path)
+
+    fn = CASES_FOLDER + f"conformal/{filename}"
+    solver = FDTD(fn, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
+
+    solver.run()
+
+    # Low-frequency impedance seen by the six parallel 50 ohm generators.
+    exc_file = solver.getExcitationFile("gauss")[0]
+    exc = pd.read_csv(exc_file, sep="\\s+")
+    exc = exc.rename(columns={exc.columns[0]: "time", exc.columns[1]: "V"})
+    f_low = 1e3
+    Vexc = exc["V"].to_numpy()
+    texc = exc["time"].to_numpy()
+    Vf = (texc[1] - texc[0]) * np.sum(Vexc * np.exp(-1j * 2 * np.pi * f_low * texc))
+    p = Probe(solver.getSolvedProbeFolders("Bulk probe")[0])
+    I = p["current"].to_numpy()
+    tI = p["time"].to_numpy()
+    If = (tI[1] - tI[0]) * np.sum(I * np.exp(-1j * 2 * np.pi * f_low * tI))
+    R_meas = np.abs(Vf / If) - 50.0 / 6
+
+    # Read the sheet from the case so the reference cannot drift from the input.
+    layer = solver.getMaterialProperties("Surface_impedance_material")["layers"][0]
+    R_th = R_sheet(
+        sigma=layer["electricConductivity"],
+        L=216e-3,
+        theta=angle,
+        thickness=layer["thickness"],
+        width=120e-3,
+    )
+    return R_meas, R_th, solver
+
+
+def _staircase_length(solver):
+    """Length of the stepped sheet along its x- and z-normal faces."""
+    sheet = next(e for e in solver["mesh"]["elements"] if e["name"] == "PlaneLossy")
+    cells = sum(abs(b[0] - a[0]) + abs(b[2] - a[2]) for a, b in sheet["intervals"])
+    return cells * solver["mesh"]["grid"]["steps"]["x"][0]
+
+
+# The sheet is fed by wire generators, which only the MTLN wire model places.
+@no_mtln_skip
+@pytest.mark.mtln
+@pytest.mark.sgbc
+@pytest.mark.probes
+@pytest.mark.conformal
+@pytest.mark.parametrize("angle", [20, 40, 60, 80])
+def test_conformal_sgbc_resistance(tmp_path, angle):
+    """Verify SGBC resistance matches the analytical result if meshed conformal."""
+    R_meas, R_th, _ = _sgbc_resistances(tmp_path, angle, f"cPlane_{angle}.fdtd.json")
+    relative_error = np.abs(R_meas - R_th) / R_th
+    assert relative_error < 0.02, (
+        f"{angle} deg: measured {R_meas:.3f} ohm, expected {R_th:.3f} ohm "
+        f"(relative error {relative_error:.2%})"
+    )
+
+
+@no_mtln_skip
+@pytest.mark.mtln
+@pytest.mark.sgbc
+@pytest.mark.probes
+@pytest.mark.parametrize("angle", [20, 40, 60, 80])
+def test_staircase_sgbc_resistance(tmp_path, angle):
+    """Verify staircase SGBC resistance follows the steps, above the slant result."""
+    R_meas, R_th, solver = _sgbc_resistances(tmp_path, angle, f"cPlane_{angle}_sc.fdtd.json")
+    assert R_meas > R_th, (
+        f"{angle} deg: measured {R_meas:.3f} ohm, expected more than {R_th:.3f} ohm"
+    )
+
+    # The current runs along the steps. The structured SGBC reads 4-8 % below
+    # the stepped path; an open sheet would read far above it.
+    layer = solver.getMaterialProperties("Surface_impedance_material")["layers"][0]
+    R_stair = R_sheet(
+        sigma=layer["electricConductivity"],
+        L=_staircase_length(solver),
+        theta=0.0,
+        thickness=layer["thickness"],
+        width=120e-3,
+    )
+    relative_error = np.abs(R_meas - R_stair) / R_stair
+    assert relative_error < 0.10, (
+        f"{angle} deg: measured {R_meas:.3f} ohm, stepped path {R_stair:.3f} ohm "
+        f"(relative error {relative_error:.2%})"
+    )
+
+
+@pytest.mark.conformal
+@pytest.mark.sgbc
+@pytest.mark.planewave
+def test_conformal_pec_overrides_overlapping_sgbc(tmp_path):
+    """A coincident SGBC must not alter a conformal PEC sheet's response."""
+    filename = CASES_FOLDER + "conformal/shieldingEffectiveness.fdtd.json"
+    results = []
+    for overlapping in (False, True):
+        run_folder = tmp_path / str(overlapping)
+        run_folder.mkdir()
+        solver = FDTD(filename, path_to_exe=SEMBA_EXE, run_in_folder=run_folder)
+        solver["materialAssociations"][0]["materialId"] = 2
+        if overlapping:
+            sheet = copy.deepcopy(solver["mesh"]["elements"][3])
+            sheet["id"] = 5
+            solver["mesh"]["elements"].append(sheet)
+            solver["materialAssociations"].append({
+                "materialId": 1,
+                "elementIds": [5],
+            })
+        solver.run()
+        results.append([
+            Probe(solver.getSolvedProbeFolders(name)[0])["field"].to_numpy()
+            for name in ("front", "back")
+        ])
+
+    assert np.max(np.abs(results[0][0])) > 0.0
+    for pec_only, overlap in zip(*results):
+        np.testing.assert_allclose(overlap, pec_only, atol=1e-8, rtol=1e-6)
 
 @pytest.mark.sgbc
 @pytest.mark.probes
@@ -2205,8 +2383,8 @@ def test_conformal_panel(tmp_path):
     idx_min = (np.abs(fq - fmin)).argmin()
     idx_max = (np.abs(fq - fmax)).argmin()
     fdtd_s21 = S21[idx_min:idx_max]
-    assert np.all(back['field'] == 0.0)
     assert np.all(np.abs(fdtd_s21) == 0.0)
+    assert np.all(back['field'] == 0.0)
 
 @pytest.mark.conformal
 @pytest.mark.probes
@@ -2309,7 +2487,375 @@ def test_conformal_delay(tmp_path):
         assert np.abs(delay - tdelta) / tdelta < 0.01
 
 
+@pytest.mark.conformal
+@pytest.mark.planewave
+@pytest.mark.probes
+@pytest.mark.parametrize("normal_axis,propagation,reverse_winding", [
+    ('x', 1, False), ('x', -1, False), ('x', 1, True), ('x', -1, True),
+    ('y', 1, False), ('y', -1, False), ('z', 1, False), ('z', -1, False)
+])
+def test_conformal_surface_midcell_reflection(tmp_path, normal_axis, propagation, reverse_winding):
+    fn = CASES_FOLDER + 'conformal_surface/conformal_surface_midcell.fdtd.json'
+    solver = FDTD(fn, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
 
+    permutations = {
+        'x': (0, 1, 2),
+        'y': (1, 0, 2),
+        'z': (2, 1, 0),
+    }
+    permutation = permutations[normal_axis]
+    if normal_axis != 'x':
+        grid = solver['mesh']['grid']
+        grid['numberOfCells'] = [grid['numberOfCells'][index] for index in permutation]
+        for coordinate in solver['mesh']['coordinates']:
+            position = coordinate['relativePosition']
+            coordinate['relativePosition'] = [position[index] for index in permutation]
+        for element in solver['mesh']['elements']:
+            for coordinate in element.get('coordinates', []):
+                position = coordinate['relativePosition']
+                coordinate['relativePosition'] = [position[index] for index in permutation]
+            for interval in element.get('intervals', []):
+                interval[0] = [interval[0][index] for index in permutation]
+                interval[1] = [interval[1][index] for index in permutation]
+
+    periodic_axes = {'x', 'y', 'z'} - {normal_axis}
+    solver['boundary'].clear()
+    for axis in ('x', 'y', 'z'):
+        boundary_type = 'periodic' if axis in periodic_axes else 'mur'
+        solver['boundary'][axis+'Lower'] = {'type': boundary_type}
+        solver['boundary'][axis+'Upper'] = {'type': boundary_type}
+
+    if normal_axis == 'x':
+        solver['sources'][0]['direction'] = {'theta': propagation*np.pi/2, 'phi': 0.0}
+        probe_direction = 'z'
+    elif normal_axis == 'y':
+        solver['sources'][0]['direction'] = {'theta': np.pi/2, 'phi': propagation*np.pi/2}
+        probe_direction = 'z'
+    else:
+        solver['sources'][0]['direction'] = {'theta': 0.0 if propagation > 0 else np.pi, 'phi': 0.0}
+        solver['sources'][0]['polarization'] = {'theta': np.pi/2, 'phi': 0.0}
+        probe_direction = 'x'
+    for probe in solver['probes']:
+        probe['directions'] = [probe_direction]
+
+    if reverse_winding:
+        triangles = solver['mesh']['elements'][0]['triangles']
+        solver['mesh']['elements'][0]['triangles'] = [
+            [triangle[0], triangle[2], triangle[1]] for triangle in triangles
+        ]
+
+    solver.run()
+
+    incident_name, shadow_name = ('left', 'right') if propagation > 0 else ('right', 'left')
+    incident_probe = Probe(_get_solved_probe_folder(solver, incident_name))
+    shadow_probe = Probe(_get_solved_probe_folder(solver, shadow_name))
+
+    time = incident_probe['time'].to_numpy()
+    incident = incident_probe['incident'].to_numpy()
+    reflected = incident_probe['field'].to_numpy() - incident
+    shadow = shadow_probe['field'].to_numpy()
+    dt = time[1] - time[0]
+
+    correlation = signal.correlate(reflected, -incident, mode='full')
+    lags = signal.correlation_lags(reflected.size, incident.size, mode='full')
+    lag = lags[np.argmax(correlation)]
+    normalized_correlation = np.max(correlation) / np.sqrt(
+        np.dot(reflected, reflected)*np.dot(incident, incident)
+    )
+    reflection_amplitude = np.linalg.norm(reflected) / np.linalg.norm(incident)
+
+    surface_position = 8.5*0.01
+    probe_position = (4 if propagation > 0 else 12)*0.01
+    expected_delay = 2*abs(surface_position-probe_position)/c
+
+    assert normalized_correlation > 0.99
+    assert np.isclose(reflection_amplitude, 1.0, rtol=0.05)
+    assert abs(lag*dt-expected_delay) <= 4*dt
+    assert np.max(np.abs(shadow)) <= 0.01*np.max(np.abs(incident))
+
+
+@pytest.mark.conformal
+@pytest.mark.sgbc
+@pytest.mark.planewave
+@pytest.mark.probes
+def test_conformal_surface_midcell_sgbc_matches_analytic_and_structured(tmp_path):
+    """Validate the mid-cell SGBC against a slab and the structured solver."""
+    fn = CASES_FOLDER + 'conformal_surface/conformal_surface_midcell.fdtd.json'
+    material = {
+        'id': 1,
+        'name': 'single layer conformal SGBC',
+        'type': 'multilayeredSurface',
+        'layers': [{
+            'thickness': 0.01,
+            'relativePermittivity': 1.0,
+            'relativePermeability': 1.0,
+            'electricConductivity': 1.0,
+            'magneticConductivity': 0.0,
+        }],
+    }
+
+    conformal_folder = tmp_path/'conformal'
+    conformal_folder.mkdir()
+    conformal = FDTD(fn, path_to_exe=SEMBA_EXE,
+                     run_in_folder=conformal_folder)
+    conformal['materials'][0] = material
+    conformal.run()
+
+    left = Probe(_get_solved_probe_folder(conformal, 'left'))
+    right = Probe(_get_solved_probe_folder(conformal, 'right'))
+    incident = left['incident'].to_numpy()
+    reflected = left['field'].to_numpy()-incident
+    transmitted = right['field'].to_numpy()
+
+    assert np.all(np.isfinite(reflected))
+    assert np.all(np.isfinite(transmitted))
+
+    time = right['time'].to_numpy()
+    frequencies = np.fft.rfftfreq(time.size, time[1]-time[0])
+    incident_spectrum = np.fft.rfft(right['incident'].to_numpy())
+    fdtd_s21 = np.fft.rfft(transmitted)/incident_spectrum
+    selected = ((frequencies >= 1.0e8) & (frequencies <= 1.5e9)
+                & (np.abs(incident_spectrum)
+                   > 0.03*np.max(np.abs(incident_spectrum))))
+
+    from skrf.frequency import Frequency
+    from skrf.media import Freespace
+    import scipy.constants
+
+    frequency = Frequency.from_f(frequencies[selected], unit='Hz')
+    air = Freespace(frequency)
+    conductive_material = Freespace(
+        frequency,
+        ep_r=1+1.0/(1j*frequency.w*scipy.constants.epsilon_0),
+    )
+    slab = air.thru() ** conductive_material.line(0.01, unit='m') ** air.thru()
+    fdtd_s21_db = 20*np.log10(np.abs(fdtd_s21[selected]))
+    analytic_s21_db = 20*np.log10(np.abs(slab.s[:, 0, 1]))
+    assert np.allclose(fdtd_s21_db, analytic_s21_db, atol=0.25)
+
+    structured_folder = tmp_path/'structured'
+    structured_folder.mkdir()
+    structured = FDTD(fn, path_to_exe=SEMBA_EXE,
+                      run_in_folder=structured_folder)
+    structured['materials'][0] = material
+    structured_surface = structured['mesh']['elements'][0]
+    structured_surface.clear()
+    structured_surface.update({
+        'id': 1,
+        'name': 'structured SGBC',
+        'type': 'cell',
+        'intervals': [[[8, 0, 0], [8, 2, 2]]],
+    })
+    structured.run()
+    structured_left = Probe(_get_solved_probe_folder(structured, 'left'))
+    structured_right = Probe(_get_solved_probe_folder(structured, 'right'))
+    structured_incident = structured_left['incident'].to_numpy()
+    structured_reflected = (structured_left['field'].to_numpy()
+                            - structured_incident)
+
+    conformal_r = np.linalg.norm(reflected)/np.linalg.norm(incident)
+    conformal_t = np.linalg.norm(transmitted)/np.linalg.norm(incident)
+    structured_r = (np.linalg.norm(structured_reflected)
+                    / np.linalg.norm(structured_incident))
+    structured_t = (np.linalg.norm(structured_right['field'].to_numpy())
+                    / np.linalg.norm(structured_incident))
+    assert np.isclose(conformal_r, structured_r, rtol=0.12)
+    assert np.isclose(conformal_t, structured_t, rtol=0.12)
+
+
+@pytest.mark.conformal
+@pytest.mark.sgbc
+@pytest.mark.planewave
+@pytest.mark.probes
+@pytest.mark.parametrize("normal_axis,propagation,reverse_winding", [
+    ('x', 1, False), ('x', -1, False), ('x', 1, True),
+    ('y', 1, False), ('z', 1, False),
+])
+def test_conformal_sgbc_axes_directions_and_winding(
+        tmp_path, normal_axis, propagation, reverse_winding):
+    """Exercise SGBC coupling signs for every axis and both sheet sides."""
+    fn = CASES_FOLDER + 'conformal_surface/conformal_surface_midcell.fdtd.json'
+    solver = FDTD(fn, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
+    solver['materials'][0] = {
+        'id': 1,
+        'name': 'symmetric conformal SGBC',
+        'type': 'multilayeredSurface',
+        'layers': [{
+            'thickness': 0.01,
+            'relativePermittivity': 1.0,
+            'relativePermeability': 1.0,
+            'electricConductivity': 1.0,
+            'magneticConductivity': 0.0,
+        }],
+    }
+
+    permutations = {'x': (0, 1, 2), 'y': (1, 0, 2), 'z': (2, 1, 0)}
+    permutation = permutations[normal_axis]
+    if normal_axis != 'x':
+        grid = solver['mesh']['grid']
+        grid['numberOfCells'] = [grid['numberOfCells'][i]
+                                 for i in permutation]
+        for coordinate in solver['mesh']['coordinates']:
+            position = coordinate['relativePosition']
+            coordinate['relativePosition'] = [position[i] for i in permutation]
+        for element in solver['mesh']['elements']:
+            for coordinate in element.get('coordinates', []):
+                position = coordinate['relativePosition']
+                coordinate['relativePosition'] = [position[i] for i in permutation]
+            for interval in element.get('intervals', []):
+                interval[0] = [interval[0][i] for i in permutation]
+                interval[1] = [interval[1][i] for i in permutation]
+
+    solver['boundary'].clear()
+    for axis in ('x', 'y', 'z'):
+        boundary_type = 'mur' if axis == normal_axis else 'periodic'
+        solver['boundary'][axis+'Lower'] = {'type': boundary_type}
+        solver['boundary'][axis+'Upper'] = {'type': boundary_type}
+
+    if normal_axis == 'x':
+        solver['sources'][0]['direction'] = {
+            'theta': propagation*np.pi/2, 'phi': 0.0}
+        probe_direction = 'z'
+    elif normal_axis == 'y':
+        solver['sources'][0]['direction'] = {
+            'theta': np.pi/2, 'phi': propagation*np.pi/2}
+        probe_direction = 'z'
+    else:
+        solver['sources'][0]['direction'] = {
+            'theta': 0.0 if propagation > 0 else np.pi, 'phi': 0.0}
+        solver['sources'][0]['polarization'] = {'theta': np.pi/2, 'phi': 0.0}
+        probe_direction = 'x'
+    for probe in solver['probes']:
+        probe['directions'] = [probe_direction]
+
+    if reverse_winding:
+        triangles = solver['mesh']['elements'][0]['triangles']
+        solver['mesh']['elements'][0]['triangles'] = [
+            [triangle[0], triangle[2], triangle[1]] for triangle in triangles
+        ]
+
+    solver.run()
+    incident_name, shadow_name = ('left', 'right') if propagation > 0 else ('right', 'left')
+    incident_probe = Probe(_get_solved_probe_folder(solver, incident_name))
+    shadow_probe = Probe(_get_solved_probe_folder(solver, shadow_name))
+    incident = incident_probe['incident'].to_numpy()
+    reflected = incident_probe['field'].to_numpy()-incident
+    transmitted = shadow_probe['field'].to_numpy()
+    reflection = np.linalg.norm(reflected)/np.linalg.norm(incident)
+    transmission = np.linalg.norm(transmitted)/np.linalg.norm(incident)
+    assert 0.55 < reflection < 0.75
+    assert 0.25 < transmission < 0.45
+
+
+@pytest.mark.conformal
+@pytest.mark.sgbc
+@pytest.mark.planewave
+@pytest.mark.probes
+def test_conformal_sgbc_high_conductivity_approaches_pec(tmp_path):
+    """A thick, highly conductive SGBC reflects like the analytic slab, relative to a PEC sheet."""
+    fn = CASES_FOLDER + 'conformal_surface/conformal_surface_midcell.fdtd.json'
+    thickness = 0.01
+    conductivity = 100.0
+
+    def run(folder_name, material=None):
+        folder = tmp_path/folder_name
+        folder.mkdir()
+        solver = FDTD(fn, path_to_exe=SEMBA_EXE, run_in_folder=folder)
+        if material is not None:
+            solver['materials'][0] = material
+        solver.run()
+        left = Probe(_get_solved_probe_folder(solver, 'left'))
+        right = Probe(_get_solved_probe_folder(solver, 'right'))
+        incident = left['incident'].to_numpy()
+        reflected = left['field'].to_numpy()-incident
+        transmitted = right['field'].to_numpy()
+        return left['time'].to_numpy(), incident, reflected, transmitted
+
+    # The case's own material is a PEC sheet: it calibrates the reflection the
+    # probes measure for a perfect reflector.
+    _, _, pec_reflected, _ = run('pec')
+    time, incident, reflected, transmitted = run('sgbc', {
+        'id': 1,
+        'name': 'high-conductivity conformal SGBC',
+        'type': 'multilayeredSurface',
+        'layers': [{
+            'thickness': thickness,
+            'electricConductivity': conductivity,
+        }],
+    })
+    assert np.all(np.isfinite(reflected))
+    assert np.all(np.isfinite(transmitted))
+
+    # The slab is several skin depths thick, so it is a good conductor rather
+    # than a thin sheet: S11 of the slab in free space at normal incidence.
+    n_fft = 8*time.size
+    frequencies = np.fft.rfftfreq(n_fft, time[1]-time[0])
+    frequencies[0] = frequencies[1]
+    omega = 2*np.pi*frequencies
+    complex_permittivity = epsilon_0 - 1j*conductivity/omega
+    k = omega*np.sqrt(mu_0*complex_permittivity)
+    eta = np.sqrt(mu_0/complex_permittivity)
+    eta_0 = np.sqrt(mu_0/epsilon_0)
+    a = np.cos(k*thickness)
+    b = 1j*eta*np.sin(k*thickness)
+    c_term = 1j*np.sin(k*thickness)/eta
+    s11 = (b/eta_0 - c_term*eta_0)/(2*a + b/eta_0 + c_term*eta_0)
+    analytic_reflected = np.fft.irfft(s11*np.fft.rfft(incident, n_fft), n_fft)
+    analytic_reflection = np.linalg.norm(analytic_reflected)/np.linalg.norm(incident)
+
+    reflection = np.linalg.norm(reflected)/np.linalg.norm(pec_reflected)
+    transmission = np.linalg.norm(transmitted)/np.linalg.norm(incident)
+    assert np.isclose(reflection, analytic_reflection, rtol=0.01)
+    assert transmission < 0.01
+
+
+@no_mtln_skip
+@pytest.mark.xfail(reason="Conformal PEC surface of the 45 degree box grows unstably, see #557")
+@pytest.mark.conformal
+@pytest.mark.wires
+@pytest.mark.probes
+def test_conformal_solenoid_currents_agree(tmp_path):
+    """Compare current waveforms over the first 3.85 ns of each solenoid case."""
+    case_definitions = [
+        (
+            'solenoid',
+            CASES_FOLDER + 'conformal_solenoid/solenoid.fdtd.json',
+            'BC',
+        ),
+        (
+            'conformal',
+            CASES_FOLDER
+            + 'conformal_solenoid/'
+            + 'solenoid_45deg_with_conformal.fdtd.json',
+            'Bulk probe',
+        ),
+    ]
+    currents = []
+
+    for _, filename, probe_name in case_definitions:
+        solver = FDTD(filename, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
+        solver['general']['numberOfSteps'] = 25
+        solver.run()
+
+        assert solver.hasFinishedSuccessfully()
+        probe = Probe(_get_solved_probe_folder(solver, probe_name))
+        currents.append((probe['time'].to_numpy(), probe['current'].to_numpy()))
+
+    time_plain, current_plain = currents[0]
+    time_conformal, current_conformal = currents[1]
+    common_start = max(time_plain[0], time_conformal[0])
+    common_end = min(time_plain[-1], time_conformal[-1])
+    mask = (time_plain >= common_start) & (time_plain <= common_end)
+    time_common = time_plain[mask]
+    current_plain = current_plain[mask]
+    current_conformal = np.interp(time_common, time_conformal, current_conformal)
+
+    assert np.isclose(
+        np.max(np.abs(current_plain)),
+        np.max(np.abs(current_conformal)),
+        rtol=0.03,
+    )
+    assert np.corrcoef(current_plain, current_conformal)[0, 1] > 0.999
 
 
 @pytest.mark.conformal
@@ -2322,6 +2868,142 @@ def test_PEC_conformal_box_without_triangles(tmp_path):
     Eout = Probe(_get_solved_probe_folder(solver, "outside", contains="_Ex_"))
     assert np.all(Ein["field"] == 0.0)
     assert np.any(Eout["field"] != 0.0)
+
+
+CAPACITOR_PROBES = ("GapEdge", "PatchEdge", "GapLine", "PatchLine")
+
+
+def _capacitor_charge_and_voltages(solver):
+    """Run a capacitance case and return the injected charge and the gap voltages.
+
+    The nodal source carries a current pulse from the bottom plate to the top
+    plate, so the charge left on the plates is the integral of the pulse. Each
+    probe gives the voltage between the plates once the pulse is over: a line
+    probe integrates E along its edge, and a point probe gives Ez times the
+    edge length, because the grid E of a cut conformal edge is the field
+    averaged over the whole edge. The ringing of the closed gap is averaged
+    out over the last 3 ns.
+    """
+    solver.run()
+    excitation = np.loadtxt(os.path.join(solver.getFolder(), "charge_pulse.exc"))
+    charge = np.trapezoid(excitation[:, 1], excitation[:, 0])
+    dz = solver["mesh"]["grid"]["steps"]["z"][0]
+
+    voltages, ripples = {}, {}
+    for name in CAPACITOR_PROBES:
+        if name.endswith("Line"):
+            path = next(Path(solver.getFolder()).glob(f"*_{name}_LI_*.dat"))
+            data = np.loadtxt(path, skiprows=1)
+            time, voltage = data[:, 0], data[:, 1]
+        else:
+            probe = Probe(_get_solved_probe_folder(solver, name))
+            time = probe["time"].to_numpy()
+            voltage = probe["field"].to_numpy() * dz
+        steady = time > time[-1] - 3e-9
+        voltages[name] = abs(np.mean(voltage[steady]))
+        ripples[name] = np.std(voltage[steady])
+    return charge, voltages, ripples
+
+
+def _inverse_gap_area(plate, dx, dy, dz):
+    """Return the integral of dA/h over a conformal plate, in metres.
+
+    The plate covers the whole periodic cell, so the gap h(x, y) is its height
+    above the bottom plate. Intervals are flat; each triangle is planar, so h
+    is linear over it and the integral is evaluated with a collapsed
+    Gauss-Legendre rule.
+    """
+    total = 0.0
+    for start, end in plate.get("intervals", []):
+        total += abs(end[0] - start[0]) * abs(end[1] - start[1]) / start[2]
+    positions = {
+        coordinate["id"]: np.array(coordinate["relativePosition"], dtype=float)
+        for coordinate in plate.get("coordinates", [])
+    }
+    nodes, weights = np.polynomial.legendre.leggauss(20)
+    nodes, weights = 0.5 * (nodes + 1.0), 0.5 * weights
+    u, v = np.meshgrid(nodes, nodes, indexing="ij")
+    w = np.outer(weights, weights) * u
+    for triangle in plate.get("triangles", []):
+        p0, p1, p2 = (positions[index] for index in triangle)
+        e1, e2 = p1 - p0, p2 - p0
+        area_jacobian = abs(e1[0] * e2[1] - e1[1] * e2[0])
+        h = p0[2] + u * (1.0 - v) * e1[2] + u * v * e2[2]
+        total += area_jacobian * np.sum(w / h)
+    return total * dx * dy / dz
+
+
+@pytest.mark.conformal
+@pytest.mark.nodal_source
+@pytest.mark.probes
+def test_staircased_capacitor_charge_voltage(tmp_path):
+    """A known charge on periodic plates gives the parallel-plate capacitance."""
+    fn = CASES_FOLDER + "capacitance/capacitor_charge_staircased.fdtd.json"
+    solver = FDTD(input_filename=fn, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
+    charge, voltages, ripples = _capacitor_charge_and_voltages(solver)
+
+    steps = solver["mesh"]["grid"]["steps"]
+    cells = solver["mesh"]["grid"]["numberOfCells"]
+    area = cells[0] * steps["x"][0] * cells[1] * steps["y"][0]
+    expected = epsilon_0 * area / steps["z"][0]
+    for name in CAPACITOR_PROBES:
+        assert ripples[name] < 1e-3 * voltages[name]
+        assert np.isclose(charge / voltages[name], expected, rtol=0.005), name
+
+
+@pytest.mark.conformal
+@pytest.mark.nodal_source
+@pytest.mark.probes
+def test_conformal_capacitor_on_grid_matches_staircase(tmp_path):
+    """A conformal plate lying on a grid plane must behave as the staircased one."""
+    (tmp_path / "staircased").mkdir()
+    (tmp_path / "conformal").mkdir()
+    fn = CASES_FOLDER + "capacitance/capacitor_charge_staircased.fdtd.json"
+    staircased = FDTD(input_filename=fn, path_to_exe=SEMBA_EXE,
+                      run_in_folder=tmp_path / "staircased")
+    _, staircased_voltages, _ = _capacitor_charge_and_voltages(staircased)
+
+    fn = CASES_FOLDER + "capacitance/capacitor_charge_conformal.fdtd.json"
+    conformal = FDTD(input_filename=fn, path_to_exe=SEMBA_EXE,
+                     run_in_folder=tmp_path / "conformal")
+    plate = next(e for e in conformal["mesh"]["elements"] if e["name"] == "PlaneTop")
+    plate["intervals"] = [
+        [[i, j, 1.0], [i + 1, j + 1, 1.0]] for i in range(10) for j in range(10)
+    ]
+    del plate["coordinates"], plate["triangles"]
+    _, conformal_voltages, _ = _capacitor_charge_and_voltages(conformal)
+
+    for name in CAPACITOR_PROBES:
+        assert np.isclose(conformal_voltages[name], staircased_voltages[name],
+                          rtol=1e-5), name
+
+
+@pytest.mark.conformal
+@pytest.mark.nodal_source
+@pytest.mark.probes
+def test_conformal_capacitor_fractional_gap_charge_voltage(tmp_path):
+    """A conformal plate at a fractional gap gives the geometric capacitance.
+
+    The top plate lies at 0.75 cells, rising to 1 cell around the generator. In
+    the static state both plates are equipotential, so the voltage across the
+    cut edges of the 0.75 gap and across the full edges of the raised patch
+    must agree, and Q/V must match epsilon times the integral of dA/h.
+    """
+    fn = CASES_FOLDER + "capacitance/capacitor_charge_conformal.fdtd.json"
+    solver = FDTD(input_filename=fn, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
+    charge, voltages, ripples = _capacitor_charge_and_voltages(solver)
+
+    steps = solver["mesh"]["grid"]["steps"]
+    plate = next(e for e in solver["mesh"]["elements"] if e["name"] == "PlaneTop")
+    expected = epsilon_0 * _inverse_gap_area(
+        plate, steps["x"][0], steps["y"][0], steps["z"][0])
+
+    reference = voltages["PatchLine"]
+    for name in CAPACITOR_PROBES:
+        assert ripples[name] < 1e-3 * voltages[name]
+        assert np.isclose(voltages[name], reference, rtol=1e-4), name
+        assert np.isclose(charge / voltages[name], expected, rtol=0.01), name
+
 
 @no_mtln_skip
 @pytest.mark.mtln

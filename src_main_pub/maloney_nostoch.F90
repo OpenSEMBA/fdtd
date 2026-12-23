@@ -888,19 +888,19 @@ subroutine calc_SGBCconstants(sgg,g,eps00,mu00,stochastic)
     do conta=1,malon%numnodes
       compo => malon%Nodes(conta) 
       if (compo%depth>0) then !one of those in the curl
-          if (compo%Correct_Ha) then
-             signo=+1.0_RKIND
-             g1eff_0=   compo%G1(0)  
-             g1eff_1=   compo%G1(1)   
-             g2eff_0=   signo *compo%G2a(0)  
-             g2eff_1=   signo *compo%G2a(1)
-          else if (compo%Correct_Hb) then
-             signo=-1.0_RKIND
-             g1eff_0=   compo%G1(0)  
-             g1eff_1=   compo%G1(1)   
-             g2eff_0=   signo *compo%G2b(0)  
-             g2eff_1=   signo *compo%G2b(1)
-          end if
+         if (compo%Correct_Ha) then
+            signo=+1.0_RKIND
+            g1eff_0=   compo%G1(0)  
+            g1eff_1=   compo%G1(1)   
+            g2eff_0=   signo *compo%G2a(0)  
+            g2eff_1=   signo *compo%G2a(1)
+         else if (compo%Correct_Hb) then
+            signo=-1.0_RKIND
+            g1eff_0=   compo%G1(0)  
+            g1eff_1=   compo%G1(1)   
+            g2eff_0=   signo *compo%G2b(0)  
+            g2eff_1=   signo *compo%G2b(1)
+         end if
 !   
 !
           !

@@ -1,0 +1,298 @@
+{
+  "_format": "FDTD Input file",
+  "general": {
+    "timeStep": 1e-12,
+    "numberOfSteps": 20000,
+    "additionalArguments": ""
+  },
+  "boundary": {
+    "all": {
+      "type": "pml"
+    }
+  },
+  "materials": [
+    { "name": "PEC", "id": 1,
+      "type": "pec"
+    },
+    { "name": "Surface_impedance_material", "id": 2,
+      "layers": [
+        {
+          "thickness": 0.002,
+          "relativePermittivity": 1.0,
+          "relativePermeability": 1.0,
+          "electricConductivity": 20.0
+        }
+      ],
+      "type": "multilayeredSurface"
+    },
+    { "name": "Wire_material001", "id": 3,
+      "radius": 0.001,
+      "resistancePerMeter": 0.0,
+      "inductancePerMeter": 0.0,
+      "type": "wire"
+    },
+    { "name": "Terminal", "id": 4,
+      "type": "terminal",
+      "terminations": [
+        {
+          "type": "series",
+          "resistance": 50.0,
+          "capacitance": 1e+22
+        }
+      ]
+    },
+    { "name": "Short", "id": 5,
+      "type": "terminal",
+      "terminations": [
+        {
+          "type": "short"
+        }
+      ]
+    }
+  ],
+  "materialAssociations": [
+    { "materialId": 1,
+      "elementIds": [10, 11, 9, 13, 14, 12]
+    },
+    { "materialId": 2,
+      "elementIds": [15]
+    },
+    { "name": "Cable", "materialId": 3,
+      "initialTerminalId": 4,
+      "endTerminalId": 5,
+      "type": "cable",
+      "elementIds": [3]
+    },
+    { "name": "Cable1", "materialId": 3,
+      "initialTerminalId": 4,
+      "endTerminalId": 5,
+      "type": "cable",
+      "elementIds": [4]
+    },
+    { "name": "Cable2", "materialId": 3,
+      "initialTerminalId": 4,
+      "endTerminalId": 5,
+      "type": "cable",
+      "elementIds": [5]
+    },
+    { "name": "Cable3", "materialId": 3,
+      "initialTerminalId": 4,
+      "endTerminalId": 5,
+      "type": "cable",
+      "elementIds": [6]
+    },
+    { "name": "Cable4", "materialId": 3,
+      "initialTerminalId": 4,
+      "endTerminalId": 5,
+      "type": "cable",
+      "elementIds": [7]
+    },
+    { "name": "Cable5", "materialId": 3,
+      "initialTerminalId": 4,
+      "endTerminalId": 5,
+      "type": "cable",
+      "elementIds": [8]
+    }
+  ],
+  "sources": [
+    { "name": "Generator",
+      "type": "generator",
+      "magnitudeFile": "gauss_20ns.exc",
+      "elementIds": [2],
+      "field": "voltage"
+    },
+    { "name": "Generator1",
+      "type": "generator",
+      "magnitudeFile": "gauss_20ns.exc",
+      "elementIds": [16],
+      "field": "voltage"
+    },
+    { "name": "Generator2",
+      "type": "generator",
+      "magnitudeFile": "gauss_20ns.exc",
+      "elementIds": [17],
+      "field": "voltage"
+    },
+    { "name": "Generator3",
+      "type": "generator",
+      "magnitudeFile": "gauss_20ns.exc",
+      "elementIds": [18],
+      "field": "voltage"
+    },
+    { "name": "Generator4",
+      "type": "generator",
+      "magnitudeFile": "gauss_20ns.exc",
+      "elementIds": [19],
+      "field": "voltage"
+    },
+    { "name": "Generator5",
+      "type": "generator",
+      "magnitudeFile": "gauss_20ns.exc",
+      "elementIds": [20],
+      "field": "voltage"
+    }
+  ],
+  "probes": [
+    { "name": "Bulk probe",
+      "type": "bulkCurrent",
+      "field": "electric",
+      "elementIds": [1],
+      "domain": {
+        "type": "time"
+      }
+    }
+  ],
+  "mesh": {
+    "grid": {
+      "numberOfCells": [27, 20, 120],
+      "steps": {
+        "x": [0.012],
+        "y": [0.012],
+        "z": [0.012]
+      },
+      "origin": [-0.048, -0.048, -0.048]
+    },
+    "coordinates": [
+      { "id": 1, "relativePosition": [13, 8, 4] },
+      { "id": 2, "relativePosition": [14, 8, 4] },
+      { "id": 3, "relativePosition": [13, 4, 4] },
+      { "id": 4, "relativePosition": [14, 4, 4] },
+      { "id": 5, "relativePosition": [13, 14, 4] },
+      { "id": 6, "relativePosition": [14, 14, 4] },
+      { "id": 7, "relativePosition": [13, 12, 4] },
+      { "id": 8, "relativePosition": [14, 12, 4] },
+      { "id": 9, "relativePosition": [13, 6, 4] },
+      { "id": 10, "relativePosition": [14, 6, 4] },
+      { "id": 11, "relativePosition": [13, 10, 4] },
+      { "id": 12, "relativePosition": [14, 10, 4] }
+    ],
+    "elements": [
+      { "id": 1, "name": "Bulk_probe",
+        "type": "cell",
+        "intervals": [
+          [[19, 2, 2], [19, 16, 6]]
+        ]
+      },
+      { "id": 2, "name": "Generator",
+        "type": "node",
+        "coordinateIds": [1]
+      },
+      { "id": 16, "name": "Generator1",
+        "type": "node",
+        "coordinateIds": [3]
+      },
+      { "id": 17, "name": "Generator2",
+        "type": "node",
+        "coordinateIds": [5]
+      },
+      { "id": 18, "name": "Generator3",
+        "type": "node",
+        "coordinateIds": [7]
+      },
+      { "id": 19, "name": "Generator4",
+        "type": "node",
+        "coordinateIds": [9]
+      },
+      { "id": 20, "name": "Generator5",
+        "type": "node",
+        "coordinateIds": [11]
+      },
+      { "id": 3, "name": "Line",
+        "type": "polyline",
+        "coordinateIds": [1, 2]
+      },
+      { "id": 4, "name": "Line001",
+        "type": "polyline",
+        "coordinateIds": [3, 4]
+      },
+      { "id": 5, "name": "Line002",
+        "type": "polyline",
+        "coordinateIds": [5, 6]
+      },
+      { "id": 6, "name": "Line003",
+        "type": "polyline",
+        "coordinateIds": [7, 8]
+      },
+      { "id": 7, "name": "Line004",
+        "type": "polyline",
+        "coordinateIds": [9, 10]
+      },
+      { "id": 8, "name": "Line005",
+        "type": "polyline",
+        "coordinateIds": [11, 12]
+      },
+      { "id": 9, "name": "Plane",
+        "type": "cell",
+        "intervals": [
+          [[13, 14, 4], [3, 4, 4]]
+        ]
+      },
+      { "id": 10, "name": "Plane002",
+        "type": "cell",
+        "intervals": [
+          [[23, 4, 4], [23, 14, 29]]
+        ]
+      },
+      { "id": 11, "name": "Plane003",
+        "type": "cell",
+        "intervals": [
+          [[3, 14, 14], [3, 4, 4]]
+        ]
+      },
+      { "id": 12, "name": "Plane005",
+        "type": "cell",
+        "intervals": [
+          [[23, 14, 4], [14, 4, 4]]
+        ]
+      },
+      { "id": 13, "name": "Plane006",
+        "type": "cell",
+        "intervals": [
+          [[22, 4, 29], [23, 14, 29]]
+        ]
+      },
+      { "id": 14, "name": "Plane007",
+        "type": "cell",
+        "intervals": [
+          [[3, 4, 14], [4, 14, 14]]
+        ]
+      },
+      { "id": 15, "name": "PlaneLossy",
+        "type": "cell",
+        "intervals": [
+          [[4, 4, 14], [5, 14, 14]],
+          [[5, 14, 15], [5, 4, 14]],
+          [[5, 4, 15], [6, 14, 15]],
+          [[6, 14, 16], [6, 4, 15]],
+          [[6, 4, 16], [7, 14, 16]],
+          [[7, 14, 17], [7, 4, 16]],
+          [[7, 4, 17], [8, 14, 17]],
+          [[8, 14, 18], [8, 4, 17]],
+          [[8, 4, 18], [9, 14, 18]],
+          [[9, 14, 19], [9, 4, 18]],
+          [[9, 4, 19], [11, 14, 19]],
+          [[11, 14, 20], [11, 4, 19]],
+          [[11, 4, 20], [12, 14, 20]],
+          [[12, 14, 21], [12, 4, 20]],
+          [[12, 4, 21], [13, 14, 21]],
+          [[13, 14, 22], [13, 4, 21]],
+          [[13, 4, 22], [14, 14, 22]],
+          [[14, 14, 23], [14, 4, 22]],
+          [[14, 4, 23], [15, 14, 23]],
+          [[15, 14, 24], [15, 4, 23]],
+          [[15, 4, 24], [17, 14, 24]],
+          [[17, 14, 25], [17, 4, 24]],
+          [[17, 4, 25], [18, 14, 25]],
+          [[18, 14, 26], [18, 4, 25]],
+          [[18, 4, 26], [19, 14, 26]],
+          [[19, 14, 27], [19, 4, 26]],
+          [[19, 4, 27], [20, 14, 27]],
+          [[20, 14, 28], [20, 4, 27]],
+          [[20, 4, 28], [21, 14, 28]],
+          [[21, 14, 29], [21, 4, 28]],
+          [[21, 4, 29], [22, 14, 29]]
+        ]
+      }
+    ]
+  }
+}
