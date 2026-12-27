@@ -301,7 +301,6 @@ contains
 #else
 #ifdef CompilePrivateVersion
    if (trim(adjustl(this%l%extension))=='.nfde') then
-      !.nfde inputs have no wire flavor: they always use Holland wires
       NFDE_FILE => cargar_NFDE_FILE (this%l%filefde)
    else
       allocate (NFDE_FILE)
@@ -316,8 +315,7 @@ contains
    this%sgg%extraSwitches=parser%switches
    !JSON default for -flush; additionalArguments and console flags parsed by interpreta override it
    this%l%flushminutesFields=parser%general%restartFlushMinutes
-   !JSON wire model: only general.wireFlavor chooses MTLN or Holland; -wiresflavor, read by interpreta,
-   !may only pick a Holland variant, so the Holland default of default_flags is kept for "holland"
+   !JSON wire model: "mtln" runs MTLN; "holland" keeps the Holland default of default_flags
    if ((trim(adjustl(this%l%extension))=='.json') .and. (trim(parser%general%wireFlavor)=='mtln')) then
       this%l%wiresflavor='mtln'
    end if
@@ -865,7 +863,6 @@ contains
       if (this%l%layoutnumber==0) then
 #ifdef CompilePrivateVersion
          if (trim(adjustl(extension))=='.nfde') then
-            !.nfde inputs have no wire flavor: they always use Holland wires
             NFDE_FILE => cargar_NFDE_FILE (filename)
          else
             call carga_raw_info(rawFileInfo, filename, extension)

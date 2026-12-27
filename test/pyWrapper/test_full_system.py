@@ -2516,8 +2516,8 @@ def test_conductors_forming_y_on_panel_holland_vs_mtln(tmp_path):
     mtln_joined = Probe(_get_solved_probe_folder(mtln_solver, "curr_joined"))
 
     # MTLN becomes unstable on the yminus branch after about 450 ns: its current
-    # grows to about 1e9 A while Holland stays near 17 A (MTLN issue to be opened).
-    # Until that is fixed, compare the two models only up to 450 ns.
+    # grows to about 1e9 A while Holland stays near 17 A. Compare the two models
+    # only up to 450 ns.
     t_stable = 450e-9
 
     def corr_until_stable(holland_probe, mtln_probe, mtln_column):

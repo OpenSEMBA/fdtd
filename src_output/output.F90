@@ -216,7 +216,7 @@ contains
 
 
 #ifdef CompileWithMTLN
-      ! Only an MTLN run has MTLN probes: a Holland run gets no false warning
+      ! Only an MTLN run has MTLN probes
       if (trim(adjustl(control%wiresflavor)) == 'mtln') then
          block
             type(mtln_solver_t), pointer :: mtln_solver

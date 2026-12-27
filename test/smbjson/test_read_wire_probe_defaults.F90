@@ -14,7 +14,7 @@ integer function test_read_wire_probe_defaults() bind (C) result(err)
 
    ! A wire probe which does not specify a "field" entry must default to current.
    ! With the default mtln flavor it is an MTLN probe.
-   ! OFF builds cannot read mtln inputs (deprecated, unsupported: #552).
+   ! OFF builds cannot read mtln inputs.
 #ifdef CompileWithMTLN
    found = 0
    parser = parser_t(filename)
