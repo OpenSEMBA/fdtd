@@ -41,6 +41,7 @@ module smbjson_m
 
    contains
       procedure :: readProblemDescription
+      procedure :: readRunSettings
       procedure :: readMesh
 
 #ifdef CompileWithMTLN
@@ -155,8 +156,27 @@ contains
       res%isInitialized = .true.
    end function
 
-   function readProblemDescription(this) result (res)
+   ! Reads only what the console flags can override: the wire flavor, the restart flush
+   ! interval and the additional arguments. The rest of the input is read by
+   ! readProblemDescription, once the flags have chosen the final wire flavor.
+   subroutine readRunSettings(this, wireFlavor, restartFlushMinutes, switches)
       class(parser_t) :: this
+      character(len=*), intent(out) :: wireFlavor, switches
+      integer, intent(out) :: restartFlushMinutes
+
+      if (.not. this%isInitialized .or. .not. associated(this%core) .or. .not. associated(this%root)) then
+         call log_msg(LOG_FATAL, 'SMBJSON', 'smbjson: parser is not initialized for input file: '//this%filename)
+      end if
+      wireFlavor = this%getStrAt(this%root, J_GENERAL//'.'//J_GEN_WIRE_FLAVOR, default = J_GEN_WIRE_FLAVOR_DEFAULT)
+      restartFlushMinutes = this%getIntAt(this%root, J_GENERAL//'.'//J_GEN_RESTART_FLUSH_MINUTES, default = 0)
+      switches = this%readAdditionalArguments()
+   end subroutine
+
+   ! wireFlavor, when present, replaces general.wireFlavor: it is the final value after
+   ! the console flags and additionalArguments.
+   function readProblemDescription(this, wireFlavor) result (res)
+      class(parser_t) :: this
+      character(len=*), intent(in), optional :: wireFlavor
       type(Parseador_t) :: res
       integer :: stat 
 
@@ -174,6 +194,7 @@ contains
 
       ! Basics
       res%general = this%readGeneral()
+      if (present(wireFlavor)) res%general%wireFlavor = wireFlavor
       call this%validateWireFlavor(res%general)
       res%matriz = this%readMediaMatrix()
       res%despl = this%readGrid()
@@ -2465,8 +2486,8 @@ contains
    end function
 
    ! Checks that the input fits the chosen wire flavor, before any wire is read.
-   ! An unknown flavor stops the run. With Holland, each feature that only MTLN
-   ! can model is reported as an error naming its material, so one run lists them all.
+   ! An unknown flavor stops the run. With any flavor other than MTLN, each feature that
+   ! only MTLN can model is reported as an error naming its material, so one run lists them all.
    subroutine validateWireFlavor(this, general)
       class(parser_t) :: this
       type(NFDEGeneral_t), intent(in) :: general
@@ -2478,11 +2499,13 @@ contains
       select case (trim(general%wireFlavor))
        case (J_GEN_WIRE_FLAVOR_MTLN)
          return
-       case (J_GEN_WIRE_FLAVOR_HOLLAND)
+       case (J_GEN_WIRE_FLAVOR_HOLLAND, J_GEN_WIRE_FLAVOR_TRANSITION, J_GEN_WIRE_FLAVOR_BERENGER, &
+             J_GEN_WIRE_FLAVOR_SLANTED, J_GEN_WIRE_FLAVOR_SEMISTRUCTURED)
          continue
        case default
          call log_msg(LOG_FATAL, 'SMBJSON', 'Unknown '//J_GEN_WIRE_FLAVOR//' "'//trim(general%wireFlavor)// &
-            '". Use "'//J_GEN_WIRE_FLAVOR_MTLN//'" or "'//J_GEN_WIRE_FLAVOR_HOLLAND//'".')
+            '". Use "'//J_GEN_WIRE_FLAVOR_MTLN//'", "'//J_GEN_WIRE_FLAVOR_HOLLAND//'" or "'// &
+            J_GEN_WIRE_FLAVOR_TRANSITION//'".')
       end select
 
       if (general%mtlnProblem) then

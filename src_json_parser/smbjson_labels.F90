@@ -170,6 +170,10 @@ module smbjson_labels_m
    character(len=*), parameter :: J_GEN_WIRE_FLAVOR = "wireFlavor"
    character(len=*), parameter :: J_GEN_WIRE_FLAVOR_MTLN = "mtln"
    character(len=*), parameter :: J_GEN_WIRE_FLAVOR_HOLLAND = "holland"
+   character(len=*), parameter :: J_GEN_WIRE_FLAVOR_TRANSITION = "transition"
+   character(len=*), parameter :: J_GEN_WIRE_FLAVOR_BERENGER = "berenger"
+   character(len=*), parameter :: J_GEN_WIRE_FLAVOR_SLANTED = "slanted"
+   character(len=*), parameter :: J_GEN_WIRE_FLAVOR_SEMISTRUCTURED = "semistructured"
    character(len=*), parameter :: J_GEN_WIRE_FLAVOR_DEFAULT = J_GEN_WIRE_FLAVOR_MTLN
 
    ! background

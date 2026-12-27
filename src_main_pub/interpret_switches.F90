@@ -660,14 +660,12 @@ contains
                i = i + 1
                call getcommandargument(l%chaininput, i, f, l%length, statuse, binaryPath)
                l%opcionespararesumeo = trim(adjustl(l%opcionespararesumeo))//' '//trim(adjustl(l%chain))//' '//trim(adjustl(f))
-               ! The input's general.wireFlavor chooses MTLN or Holland; this switch only picks a Holland variant
-               if (trim(adjustl(l%wiresflavor)) == 'mtln') then
-                  call log_msg(LOG_FATAL, 'MAIN', '-wiresflavor '//trim(adjustl(f))// &
-                     ' needs general.wireFlavor "holland" in the input'); statuse = -1
-               end if
+               ! Same option as general.wireFlavor in the input; the last value read wins
                read (f, '(a)', ERR=3621) l%wiresflavor
                if (trim(adjustl(l%wiresflavor(1:1))) == 'g') l%wiresflavor = 'slanted'
                select case (trim(adjustl(l%wiresflavor)))
+               case ('mtln')
+                  l%wiresflavor = 'mtln'
                case ('holland', 'old')
                   l%wiresflavor = 'holland'
                case ('berenger', 'new')
@@ -693,12 +691,14 @@ contains
                end select
                go TO 4621
 3621           call log_msg(LOG_FATAL, 'MAIN', 'Invalid wires flavor'); statuse = -1; !goto 668
-4621           if (((trim(adjustl(l%wiresflavor)) /= 'holland') .AND. &
+4621           if (((trim(adjustl(l%wiresflavor)) /= 'mtln') .AND. &
+                    (trim(adjustl(l%wiresflavor)) /= 'holland') .AND. &
                     (trim(adjustl(l%wiresflavor)) /= 'transition') .AND. &
                     (trim(adjustl(l%wiresflavor)) /= 'berenger') .AND. &
                     (trim(adjustl(l%wiresflavor)) /= 'slanted') .and. &
                     (trim(adjustl(l%wiresflavor)) /= 'semistructured')) .or. &
-                   .not. ((trim(adjustl(l%wiresflavor)) == 'holland') .xor. &
+                   .not. ((trim(adjustl(l%wiresflavor)) == 'mtln') .xor. &
+                          (trim(adjustl(l%wiresflavor)) == 'holland') .xor. &
                           (trim(adjustl(l%wiresflavor)) == 'transition') .xor. &
                           (trim(adjustl(l%wiresflavor)) == 'berenger') .xor. &
                           (trim(adjustl(l%wiresflavor)) == 'slanted') .xor. &
@@ -727,18 +727,6 @@ contains
                      call log_msg(LOG_FATAL, 'MAIN', 'Thickness>1 unsupported for this wireflavor'); statuse = -1; !goto 668
                   end if
                end select
-#ifndef CompileWithBerengerWires
-               select case (trim(adjustl(l%wiresflavor)))
-               case ('berenger')
-                  call log_msg(LOG_FATAL, 'MAIN', 'Berenger wire flavor not available in this compilation'); statuse = -1; !goto 668
-               end select
-#endif
-#ifndef CompileWithSlantedWires
-               select case (trim(adjustl(l%wiresflavor)))
-               case ('slanted', 'experimental')
-                  call log_msg(LOG_FATAL, 'MAIN', 'Experimental wire flavor not available in this compilation'); statuse = -1; !goto 668
-               end select
-#endif
             case ('-isolategroupgroups')
                l%isolategroupgroups = .TRUE.
                l%opcionespararesumeo = trim(adjustl(l%opcionespararesumeo))//' '//trim(adjustl(l%chain))
@@ -1419,15 +1407,8 @@ contains
       call print11(l%layoutnumber, '&                        sigma=factor * maximum_PML_sigma, depth= # layers ')
       call print11(l%layoutnumber, '-mur1                  : Supplement PMLs with 1st order Mur ABCs           ')
       call print11(l%layoutnumber, '-mur2                  : Supplement PMLs with 2nd order Mur ABCs           ')
-      call print11(l%layoutnumber, '-wiresflavor {holland.or.old} : Holland wire variant      ')
-      call print11(l%layoutnumber, '&                        needs general.wireFlavor "holland" in the input')
-#ifdef CompileWithBerengerWires
-      call print11(l%layoutnumber, '-wiresflavor {berenger} : Holland wire variant      ')
-#endif
-#ifdef CompileWithSlantedWires
-      call print11 (l%layoutnumber, '-wiresflavor {new/Slanted.or.experimental.or.slanted/transition/semistructured l%precision} : Holland wire variant      ')   
-#endif
-      call print11(l%layoutnumber, '&                        (default variant '//trim(adjustl(l%wiresflavor))//')   ')
+      call print11(l%layoutnumber, '-wiresflavor {mtln/holland.or.old/transition} : Wire model, the same     ')
+      call print11(l%layoutnumber, '&                        option as general.wireFlavor (default mtln)       ')
       call print11(l%layoutnumber, '-notaparrabos          : Do not remove extra double tails at the end of the wires ')
       call print11(l%layoutnumber, '&                        only available for the native format.             ')
       call print11(l%layoutnumber, '-intrawiresimplify     : Disable strict interpretation of .NFDE topology.  ')

@@ -94,6 +94,9 @@ contains
 
 
       type(Parseador_t), pointer :: parser
+#ifdef CompileWithSMBJSON
+      type(fdtdjson_parser_t) :: json_parser
+#endif
       type(t_NFDE_FILE_t), pointer :: NFDE_FILE
       type(solver_t) :: solver
 
@@ -310,14 +313,14 @@ contains
 #endif
 #endif
 
-   call data_loader(this%l%filefde, parser)
-
-   this%sgg%extraSwitches=parser%switches
-   !JSON default for -flush; additionalArguments and console flags parsed by interpreta override it
-   this%l%flushminutesFields=parser%general%restartFlushMinutes
-   !JSON wire model: "mtln" runs MTLN; "holland" keeps the Holland default of default_flags
-   if ((trim(adjustl(this%l%extension))=='.json') .and. (trim(parser%general%wireFlavor)=='mtln')) then
-      this%l%wiresflavor='mtln'
+   if (trim(adjustl(this%l%extension))=='.json') then
+      !JSON: read only the settings the flags can override; the rest is read after interpreta,
+      !with the final wire flavor
+      call json_settings_loader(this%l%filefde)
+   else
+      call data_loader(this%l%filefde, parser)
+      this%sgg%extraSwitches=parser%switches
+      this%l%flushminutesFields=parser%general%restartFlushMinutes
    end if
 !!!gives preference to command-line switches
    call getcommandargument (this%l%chain2, 1, chaindummy, this%l%length, statuse, getBinaryPath())
@@ -330,6 +333,17 @@ contains
 !!!!
    call interpreta(this%l,status)      
    this%sgg%nInputRoot=trim (adjustl(this%l%nInputRoot))
+
+   select case (trim(adjustl(this%l%wiresflavor)))
+   case ('berenger', 'slanted', 'semistructured')
+      call log_msg(LOG_FATAL, 'MAIN', 'Wire flavor "'//trim(adjustl(this%l%wiresflavor))//'" is not available yet')
+   end select
+
+   if ((trim(adjustl(this%l%extension))=='.nfde') .and. (trim(adjustl(this%l%wiresflavor))=='mtln')) then
+      call log_msg(LOG_FATAL, 'MAIN', '.nfde inputs have no MTLN data: use a classic wire flavor')
+   end if
+
+   if (trim(adjustl(this%l%extension))=='.json') call data_loader(this%l%filefde, parser)
 
 #ifdef CompileWithMPI
    call MPI_Barrier (SUBCOMM_MPI, this%l%ierr)
@@ -420,16 +434,6 @@ contains
       !check that simulation can actually be done for the kind of media requested
       do i = 1, this%sgg%nummedia
          if (this%sgg%Med(i)%Is%ThinWire) then
-#ifndef CompileWithBerengerWires
-      if  ((this%l%wiresflavor=='berenger')) then
-            call log_msg(LOG_FATAL, 'MAIN', 'Berenger Wires without support. Recompile!')
-      end if
-#endif
-#ifndef CompileWithSlantedWires
-      if  ((this%l%wiresflavor=='slanted').or.(this%l%wiresflavor=='semistructured')) then
-            call log_msg(LOG_FATAL, 'MAIN', 'slanted Wires without support. Recompile!')
-      end if
-#endif
             continue
          end if
          !
@@ -910,10 +914,24 @@ contains
    end subroutine initialize_MPI_process
 
 #endif
+   subroutine json_settings_loader(filename)
+      !sets the defaults that the flags in interpreta can override: the wire flavor,
+      !the restart flush interval and the additional arguments
+      character(len=1024), intent(in) :: filename
+#ifdef CompileWithSMBJSON
+      integer :: restartFlushMinutes
+      json_parser = fdtdjson_parser_t(filename)
+      call json_parser%readRunSettings(this%l%wiresflavor, restartFlushMinutes, this%sgg%extraSwitches)
+      if (isFatalError()) error stop 1
+      this%l%flushminutesFields = restartFlushMinutes
+#else
+      call log_msg(LOG_FATAL, 'MAIN', 'Not compiled with SMBJSON: cannot read '//trim(adjustl(filename)))
+#endif
+   end subroutine json_settings_loader
+
    subroutine data_loader(filename, parsedProblem)
       character(len=1024), intent(in) :: filename
       type(Parseador_t), pointer :: parsedProblem
-      type(fdtdjson_parser_t) :: parsed_t
 
       write (dubuf,*) 'INIT interpreting geometrical data from ', trim (adjustl(filename))
       call print11 (this%l%layoutnumber, dubuf)
@@ -930,9 +948,8 @@ contains
 
 #ifdef CompileWithSMBJSON
       else if (trim(adjustl(this%l%extension))=='.json') then
-         parsed_t = fdtdjson_parser_t(filename)   
          allocate(parsedProblem)
-         parsedProblem = parsed_t%readProblemDescription()
+         parsedProblem = json_parser%readProblemDescription(this%l%wiresflavor)
          if (isFatalError()) error stop 1
 #ifdef CompileWithMTLN
          parsedProblem%mtln = build_mtln(parsedProblem%mtlnInput, parsedProblem%despl)
