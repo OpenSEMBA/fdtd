@@ -41,7 +41,7 @@ since it has no reference of its own. In standalone MTLN problems
 (`mtlnProblem`), every conductor is reported, with the outermost ones referred
 to the reference/ground conductor.
 
-With `general.wireFlavor` `"holland"`, wire probes are written in a different
+With `general.wireFlavor` `"holland"` or `"transition"`, wire probes are written in a different
 format (see [#591](https://github.com/OpenSEMBA/fdtd/issues/591)).
 
 ## Volumetric Output
