@@ -51,6 +51,8 @@ extern "C" int test_read_restart_flush_minutes();
 extern "C" int test_read_restart_flush_default();
 extern "C" int test_read_wire_flavor_default();
 extern "C" int test_read_wire_flavor_holland_valid();
+extern "C" int test_read_wire_flavor_argument_replaces_input();
+extern "C" int test_read_wire_flavor_argument_is_validated();
 extern "C" int test_read_wire_flavor_holland_rejects_mtln_problem();
 extern "C" int test_read_wire_flavor_holland_rejects_shielded_multiwire();
 extern "C" int test_read_wire_flavor_holland_rejects_circuit_terminal();
@@ -128,6 +130,10 @@ TEST(smbjson, read_wireFlavor_default_mtln) { EXPECT_EQ(0, test_read_wire_flavor
 #endif
 TEST(smbjson, read_holland1981)             { EXPECT_EQ(0, test_read_holland1981()); }
 TEST(smbjson, read_wireFlavor_holland_valid) { EXPECT_EQ(0, test_read_wire_flavor_holland_valid()); }
+TEST(smbjson, read_wireFlavor_argument_replaces_input) {
+                                           EXPECT_EQ(0, test_read_wire_flavor_argument_replaces_input()); }
+TEST(smbjson, read_wireFlavor_argument_is_validated) {
+                                           EXPECT_EQ(0, test_read_wire_flavor_argument_is_validated()); }
 TEST(smbjson, read_wireFlavor_holland_rejects_mtlnProblem) {
                                            EXPECT_EQ(0, test_read_wire_flavor_holland_rejects_mtln_problem()); }
 TEST(smbjson, read_wireFlavor_holland_rejects_shieldedMultiwire) {
