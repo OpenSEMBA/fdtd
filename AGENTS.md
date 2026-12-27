@@ -65,13 +65,17 @@ See `doc/testing.md` for the complete testing workflow.
 
 Native test source is under `test/conformal/`, `test/mpi/`, `test/mtln/`,
 `test/smbjson/`, `test/system/`, `test/unit/`, and `test/utils/`.
+C++ unit tests live next to the Fortran ones, in GoogleTest headers such as
+`test/unit/interop/interop_tests.h`.
 Python tests are under `test/e2e/` and `test/pyWrapper/`.
 
 ## Architecture
 
 ### Language & Build
 - Primary language: Fortran (free-form, ~49K+ lines)
-- C/C++ used only for unit tests (GoogleTest)
+- C++17 in `src_cpp/`: the Fortran to C++ migration (#550). Fortran calls it
+  through `bind(c)`; follow the boundary rules in `doc/cpp-interop.md`
+- C/C++ also used for unit tests (GoogleTest)
 - Python used for integration tests and the `pyWrapper/` interface
 - Build system: CMake 3.15+
 
@@ -81,6 +85,7 @@ The project compiles into layered static libraries linked into the final
 executable:
 
 ```
+semba-cpp         C++ components and the Fortran/C++ interop helpers
 semba-types       FDTD/NFDE/MTLN/conformal type definitions
 semba-reports     error reporting
 smbjson           JSON input parser (optional)
@@ -114,6 +119,7 @@ semba-fdtd        executable entry point
 - `src_mtln/` - MTLN circuit/transmission-line solver and ngspice coupling
 - `src_json_parser/` - `.fdtd.json` input format parser
 - `src_wires_pub/` - wire/thin-wire models
+- `src_cpp/` - C++ code and its `bind(c)` Fortran interfaces (`include/semba/` holds the C ABI headers)
 - `external/` - submodules: `json-fortran`, `fhash`, `googletest`, `ngspice`, `lapack`
 
 ### Input/Output
@@ -142,6 +148,10 @@ with `SEMBA_FDTD_ENABLE_MPI`.
 ## Contributing
 
 From `CONTRIBUTING.md`: PRs must pass both unit tests and Python integration tests. AI-generated code is allowed but the contributor is responsible for its correctness. New functionality should include corresponding tests.
+
+**Pull request base:** open PRs against `dev`, and create feature branches from
+`origin/dev`, unless the user says otherwise. `main` only receives merges from
+`dev`.
 
 ## Code Style
 
