@@ -1460,6 +1460,7 @@ def test_can_assign_same_dielectric_material_to_multiple_geometries(tmp_path):
 @pytest.mark.probes
 def test_lumped_resistor(tmp_path):
     """Verify a lumped resistor matches terminal and theoretical responses."""
+    # Holland only: MTLN does not allow generators on wire interior points.
     # This test validates the behavior of lumped resistor materials in a simplified circuit.
     # The circuit consists of a 40mm x 40mm simple loop with a lumped resistor line inserted along one edge.
     # Due to the geometry, the circuit naturally exhibits a parasitic inductance of approximately 1.65e-7 H.
@@ -1569,6 +1570,7 @@ def test_lumped_resistor(tmp_path):
 @pytest.mark.probes
 def test_lumped_capacitor(tmp_path):
     """Verify a lumped capacitor matches the theoretical circuit response."""
+    # Holland only: MTLN does not allow generators on wire interior points.
     # This test validates the behavior of lumped capacitor materials in a simplified circuit. The lumped capacitor
     # can be modeled as a capacitor in parallel with a resistor.
     # The circuit consists of a 40mm x 40mm simple loop with a lumped capacitor line inserted along one edge.
@@ -1629,6 +1631,7 @@ def test_lumped_capacitor(tmp_path):
 @pytest.mark.probes
 def test_lumped_inductor(tmp_path):
     """Verify a lumped inductor matches terminal and theoretical responses."""
+    # Holland only: MTLN does not allow generators on wire interior points.
     # This test validates the behavior of lumped inductor materials in a simplified circuit. The lumped inductor
     # can be modeled as an inductor in series with a resistor.
     # The circuit consists of a 40mm x 40mm simple loop with a lumped resistor line inserted along one edge.
@@ -1744,6 +1747,7 @@ def test_lumped_inductor(tmp_path):
 @pytest.mark.probes
 def test_lumped_resistor_parallel_terminal_resistor(tmp_path):
     """Verify current conservation in parallel lumped and terminal resistors."""
+    # Holland only: MTLN does not allow generators on wire interior points.
     # This test verifies current splitting behavior in a parallel resistive configuration.
     # The setup consists of a 40mm x 40mm circuit with two parallel elements:
     # - A lumped resistor line
