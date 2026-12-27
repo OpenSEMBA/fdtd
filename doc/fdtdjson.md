@@ -73,8 +73,8 @@ This object must always be present and contains general information regarding th
 
 Additionally, it may contain the following optional entry:
 
-+ `<mtlnProblem>` : A boolean indicating whether the problem is a pure MTLN problem and will solved using only the MTLN solver. If it is not present, its default value is `false`. It needs `wireFlavor` `"mtln"`.
-+ `<wireFlavor>` : A string choosing the wire model, `"mtln"` (the default) or `"holland"`. With `"mtln"`, wires and cables are solved by the MTLN solver. With `"holland"`, `wire` materials are solved as Holland thin wires, and the input must not use MTLN-only features: `mtlnProblem`, `shieldedMultiwire` and `unshieldedMultiwire` materials, `circuit` and `network` terminations, connector `transferImpedancesPerMeter`, or a `transferImpedancePerMeter` entry. Each of these is reported as an error and the run stops. Holland terminals support only open, short and series terminations. Any other value stops the run. `.nfde` inputs have no `wireFlavor` and always use Holland wires.
++ `[mtlnProblem]` : A boolean indicating whether the problem is a pure MTLN problem and will be solved using only the MTLN solver. Defaults to `false`. It needs `wireFlavor` `"mtln"`.
++ `[wireFlavor]` : A string choosing the wire model, `"mtln"` or `"holland"`. Defaults to `"mtln"`. With `"mtln"`, wires and cables are solved by the MTLN solver. With `"holland"`, `wire` materials are solved as Holland thin wires, and the input must not use MTLN-only features: `mtlnProblem`, `shieldedMultiwire` and `unshieldedMultiwire` materials, `circuit` and `network` terminations, connector `transferImpedancesPerMeter`, or a `transferImpedancePerMeter` entry. Each of these is reported as an error and the run stops. Holland terminals support only open, short and series terminations. Any other value stops the run.
 + `<restartFlushMinutes>` : An integer number of minutes between restart checkpoints (`.fields` files), the same as `-flush <minutes>`. It must be at least 1; `0` or absence means no periodic checkpoint. Sub-minute intervals are not available. See [resuming a run](output.md#resuming-a-run).
 + `<additionalArguments>` : A string with flags. Keep in mind that flags passed by console have higher priority.
 
@@ -441,7 +441,17 @@ The sheet containing the gap may be a `pec` material, an `isotropic` material ap
 
 ### `wire`
 
-A `wire`, or *thin wire*, represents an electrically conducting wire-like structure with a radius much smaller than the surrounding cell sizes. How `wire` materials are solved depends on `general.wireFlavor`: with `"mtln"`, the default, by the MTLN solver; with `"holland"`, by an algorithm similar to the one described in:
+A `wire`, or *thin wire*, represents an electrically conducting wire-like structure with a radius much smaller than the surrounding cell sizes. How `wire` materials are solved depends on `general.wireFlavor`. With `"mtln"`, the default, they are solved by the MTLN solver described in:
+
+```
+A. G. Bravo, L. M. D. Angulo, F. Silva, M. Quílez, K. Tekbaş and S. G. García,
+"Hybridization of Multiconductor Transmission Line Solver With Circuit Solver Ngspice
+to Treat Line Interconnections and Terminations,"
+IEEE Transactions on Electromagnetic Compatibility, vol. 67, no. 3, pp. 931-939, June 2025,
+doi: 10.1109/TEMC.2025.3560361.
+```
+
+With `"holland"`, they are solved by an algorithm similar to the one described in:
 
 ```
 R. Holland and L. Simpson,
