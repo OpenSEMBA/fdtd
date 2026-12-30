@@ -23,7 +23,7 @@ jobs:
         ]
         build-type: ["Release"]
         mpi: ["OFF"]
-        mtln: ["ON", "OFF"]
+        mtln: ["ON"]
         double-precision: ["ON", "OFF"]
 
       fail-fast: false

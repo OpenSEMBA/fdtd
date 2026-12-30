@@ -23,6 +23,8 @@ add_library (smbjson_test_fortran
     "test_read_background.F90"
     "test_read_wire_probe_defaults.F90"
     "test_read_restart_flush.F90"
+    "test_read_holland1981.F90"
+    "test_read_wire_flavor.F90"
 )
 if(SEMBA_FDTD_ENABLE_MTLN)
     target_sources(smbjson_test_fortran PRIVATE
@@ -37,7 +39,6 @@ if(SEMBA_FDTD_ENABLE_MTLN)
 else()
     target_sources(smbjson_test_fortran PRIVATE
         "test_read_nodal_source_resistance.F90"
-        "test_read_holland1981.F90"
     )
 endif()
 

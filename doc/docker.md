@@ -114,13 +114,9 @@ docker compose run --rm intel-quality cmake --build --preset intel-rls
 docker compose run --rm intel-quality build-intel-rls/bin/fdtd_tests
 ```
 
-For the Intel configuration without MTLN:
-
-```bash
-docker compose run --rm intel-quality cmake --fresh --preset intel-rls-nomtln
-docker compose run --rm intel-quality cmake --build --preset intel-rls-nomtln
-docker compose run --rm intel-quality build-intel-rls-nomtln/bin/fdtd_tests
-```
+The Intel configuration without MTLN (`intel-rls-nomtln`) is deprecated: builds
+with `SEMBA_FDTD_ENABLE_MTLN=OFF` are no longer supported or tested. The wire
+model is chosen at run time with `general.wireFlavor` instead.
 
 Open a shell for repeated Intel build checks:
 

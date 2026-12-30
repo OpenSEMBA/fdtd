@@ -18,11 +18,6 @@ from scipy.special import h2vp as hp
 from test.utils.build_resolver import build_feature_enabled, solver_executable
 
 
-mtln_skip = pytest.mark.skipif(
-    build_feature_enabled("SEMBA_FDTD_ENABLE_MTLN"),
-    reason="Binary compiled with MTLN. No tests wire wires",
-)
-
 no_mtln_skip = pytest.mark.skipif(
     not build_feature_enabled("SEMBA_FDTD_ENABLE_MTLN"),
     reason="MTLN is not available",

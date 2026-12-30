@@ -1,0 +1,94 @@
+{
+    "format": "FDTD Input file",
+    "__comments": "Holland wire case with one feature that only MTLN can model: the parser must report it.",
+    "general": {
+        "timeStep": 1e-11,
+        "numberOfSteps": 10,
+        "wireFlavor": "holland",
+        "mtlnProblem": true
+    },
+    "boundary": {
+        "all": {
+            "type": "mur"
+        }
+    },
+    "mesh": {
+        "grid": {
+            "numberOfCells": [
+                10,
+                10,
+                10
+            ],
+            "steps": {
+                "x": [
+                    0.1
+                ],
+                "y": [
+                    0.1
+                ],
+                "z": [
+                    0.1
+                ]
+            }
+        },
+        "coordinates": [
+            {
+                "id": 1,
+                "relativePosition": [
+                    3,
+                    3,
+                    3
+                ]
+            },
+            {
+                "id": 2,
+                "relativePosition": [
+                    3,
+                    3,
+                    5
+                ]
+            }
+        ],
+        "elements": [
+            {
+                "id": 1,
+                "type": "polyline",
+                "coordinateIds": [
+                    1,
+                    2
+                ]
+            }
+        ]
+    },
+    "materials": [
+        {
+            "name": "Wire",
+            "id": 1,
+            "type": "wire",
+            "radius": 0.0001,
+            "resistancePerMeter": 0.0,
+            "inductancePerMeter": 0.0
+        },
+        {
+            "name": "Open",
+            "id": 2,
+            "type": "terminal",
+            "terminations": [
+                {
+                    "type": "open"
+                }
+            ]
+        }
+    ],
+    "materialAssociations": [
+        {
+            "name": "cable",
+            "materialId": 1,
+            "elementIds": [
+                1
+            ],
+            "initialTerminalId": 2,
+            "endTerminalId": 2
+        }
+    ]
+}

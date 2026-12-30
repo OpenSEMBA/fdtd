@@ -62,13 +62,14 @@ def stage_output_case(tmp_path: Path) -> Callable[[str], Path]:
 def run_output_case(
     stage_output_case: Callable[[str], Path],
     tmp_path: Path,
-) -> Callable[[str, list[dict], str], tuple[subprocess.CompletedProcess[str], Path]]:
+) -> Callable[[str, list[dict], str, str], tuple[subprocess.CompletedProcess[str], Path]]:
     """Run a staged output case and return its process and output directory."""
 
     def run(
         case_name: str,
         probes: list[dict],
         additional_arguments: str = "",
+        wire_flavor: str = "",
     ) -> tuple[subprocess.CompletedProcess, Path]:
         requested_case = OUTPUT_CASES / f"{case_name}.fdtd.json"
         case_file = requested_case.name if requested_case.is_file() else "common_geometry.fdtd.json"
@@ -102,6 +103,8 @@ def run_output_case(
             ]
         if additional_arguments:
             case.setdefault("general", {})["additionalArguments"] = additional_arguments
+        if wire_flavor:
+            case.setdefault("general", {})["wireFlavor"] = wire_flavor
         with input_path.open("w", encoding="utf-8") as input_file:
             json.dump(case, input_file)
 

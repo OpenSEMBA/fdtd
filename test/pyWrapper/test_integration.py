@@ -3,6 +3,14 @@ from pathlib import Path
 import re
 
 
+# -mapvtk media codes of wire edges and segments. An MTLN run handles a wire as a
+# multiwire, so the same geometry gets other codes.
+WIRE_MEDIA = {
+    "holland": {"edge": 7, "edge_touching": 8, "end": 10, "parallel": 20},
+    "mtln": {"edge": 12, "edge_touching": 13, "end": 14, "parallel": 60},
+}
+
+
 def assert_current_movie_has_tag_number(solver, expected_tags=None):
     import h5py
 
@@ -232,13 +240,14 @@ def test_holland_case_checking_number_of_outputs_unshielded(tmp_path):
     assert len(output_probe["current"]) == 11
 
 
-@mtln_skip
 @pytest.mark.wires
 @pytest.mark.probes
 @pytest.mark.termination
 def test_towel_hanger_case_creates_output_probes(tmp_path):
     input_filename = CASES_FOLDER + "towelHanger/towelHanger.fdtd.json"
     solver = FDTD(input_filename, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
+    # Holland only: it checks the Holland wire probe file names (#591).
+    solver["general"]["wireFlavor"] = "holland"
     solver["general"]["numberOfSteps"] = 1
 
     solver.run()
@@ -1331,8 +1340,8 @@ def test_count_bug(tmp_path):
     assert solver.hasFinishedSuccessfully()
 
 
-@mtln_skip
-def test_wires(tmp_path):
+@pytest.mark.parametrize("wire_flavor", ["holland", "mtln"])
+def test_wires(tmp_path, wire_flavor):
     input_filename = CASES_FOLDER + "observation/wires.fdtd.json"
     solver = FDTD(
         input_filename=input_filename,
@@ -1340,6 +1349,7 @@ def test_wires(tmp_path):
         run_in_folder=tmp_path,
         flags=["-mapvtk"],
     )
+    solver["general"]["wireFlavor"] = wire_flavor
     solver["general"]["numberOfSteps"] = 1
 
     solver.run()
@@ -1364,17 +1374,19 @@ def test_wires(tmp_path):
     )
     assert len(face_media_dict) == 0
 
+    media = WIRE_MEDIA[wire_flavor]
     line_media_dict = createPropertyDictionary(
         vtk_map_filename, celltype=3, property='mediatype')
-    assert line_media_dict[7] == 7
-    assert line_media_dict[10] == 6
-    assert line_media_dict[21] == 1
+    assert line_media_dict[media["edge"]] == 7
+    assert line_media_dict[media["end"]] == 6
+    assert line_media_dict[media["parallel"] + 1] == 1
 
 
-@mtln_skip
 def test_wires_collision_Jprobe(tmp_path):
     input_filename = CASES_FOLDER + "observation/wires_collision_Jprobe.fdtd.json"
     solver = FDTD(input_filename=input_filename, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
+    # Holland only: current movies do not record MTLN cables.
+    solver["general"]["wireFlavor"] = "holland"
     solver["general"]["numberOfSteps"] = 1
 
     solver.run()
@@ -1387,8 +1399,8 @@ def test_wires_collision_Jprobe(tmp_path):
     assert tag_counts[256] == 4
 
 
-@mtln_skip
-def test_wires_collision(tmp_path):
+@pytest.mark.parametrize("wire_flavor", ["holland", "mtln"])
+def test_wires_collision(tmp_path, wire_flavor):
     input_filename = CASES_FOLDER + "observation/wires_collision.fdtd.json"
     solver = FDTD(
         input_filename=input_filename,
@@ -1396,6 +1408,7 @@ def test_wires_collision(tmp_path):
         run_in_folder=tmp_path,
         flags=["-mapvtk"],
     )
+    solver["general"]["wireFlavor"] = wire_flavor
     solver["general"]["numberOfSteps"] = 1
 
     solver.run()
@@ -1421,18 +1434,19 @@ def test_wires_collision(tmp_path):
     )
     assert len(face_media_dict) == 0
 
+    media = WIRE_MEDIA[wire_flavor]
     line_media_dict = createPropertyDictionary(
         vtk_map_filename, celltype=3, property="mediatype"
     )
-    assert line_media_dict[7] == 6
-    assert line_media_dict[8] == 1
-    assert line_media_dict[10] == 6
-    assert line_media_dict[21] == 1
+    assert line_media_dict[media["edge"]] == 6
+    assert line_media_dict[media["edge_touching"]] == 1
+    assert line_media_dict[media["end"]] == 6
+    assert line_media_dict[media["parallel"] + 1] == 1
     assert line_media_dict[0.5] == 2  # PEC line
 
 
-@mtln_skip
-def test_wire_x_collision_y(tmp_path):
+@pytest.mark.parametrize("wire_flavor", ["holland", "mtln"])
+def test_wire_x_collision_y(tmp_path, wire_flavor):
     input_filename = CASES_FOLDER + "observation/wire_x_collision_y.fdtd.json"
     solver = FDTD(
         input_filename=input_filename,
@@ -1440,6 +1454,7 @@ def test_wire_x_collision_y(tmp_path):
         run_in_folder=tmp_path,
         flags=["-mapvtk"],
     )
+    solver["general"]["wireFlavor"] = wire_flavor
     solver["general"]["numberOfSteps"] = 1
 
     solver.run()
@@ -1463,19 +1478,21 @@ def test_wire_x_collision_y(tmp_path):
     )
     assert len(face_media_dict) == 0
 
+    media = WIRE_MEDIA[wire_flavor]
     line_media_dict = createPropertyDictionary(
         vtk_map_filename, celltype=3, property="mediatype"
     )
     assert line_media_dict[0.5] == 2  # PEC line
-    assert line_media_dict[7] == 1  # Wire w/o collision
-    assert line_media_dict[8] == 1  # Wire touching non wire
-    assert line_media_dict[10] == 2  # Wire extreme
+    assert line_media_dict[media["edge"]] == 1  # Wire w/o collision
+    assert line_media_dict[media["edge_touching"]] == 1  # Wire touching non wire
+    assert line_media_dict[media["end"]] == 2  # Wire extreme
 
 
-@mtln_skip
 def test_wire_x_collision_y_Jprobe(tmp_path):
     input_filename = CASES_FOLDER + "observation/wire_x_collision_y_Jprobe.fdtd.json"
     solver = FDTD(input_filename=input_filename, path_to_exe=SEMBA_EXE, run_in_folder=tmp_path)
+    # Holland only: current movies do not record MTLN cables.
+    solver["general"]["wireFlavor"] = "holland"
     solver["general"]["numberOfSteps"] = 1
 
     solver.run()
@@ -1486,8 +1503,8 @@ def test_wire_x_collision_y_Jprobe(tmp_path):
     assert tag_counts[128] == 4
 
 
-@mtln_skip
-def test_wire_x_collision_z(tmp_path):
+@pytest.mark.parametrize("wire_flavor", ["holland", "mtln"])
+def test_wire_x_collision_z(tmp_path, wire_flavor):
     input_filename = CASES_FOLDER + "observation/wire_x_collision_z.fdtd.json"
     solver = FDTD(
         input_filename=input_filename,
@@ -1495,6 +1512,7 @@ def test_wire_x_collision_z(tmp_path):
         run_in_folder=tmp_path,
         flags=["-mapvtk"],
     )
+    solver["general"]["wireFlavor"] = wire_flavor
     solver["general"]["numberOfSteps"] = 1
 
     solver.run()
@@ -1518,17 +1536,18 @@ def test_wire_x_collision_z(tmp_path):
     )
     assert len(face_media_dict) == 0
 
+    media = WIRE_MEDIA[wire_flavor]
     line_media_dict = createPropertyDictionary(
         vtk_map_filename, celltype=3, property="mediatype"
     )
     assert line_media_dict[0.5] == 2  # PEC line
-    assert line_media_dict[7] == 1  # Wire w/o collision
-    assert line_media_dict[8] == 1  # Wire touching non wire
-    assert line_media_dict[10] == 2  # Wire extreme
+    assert line_media_dict[media["edge"]] == 1  # Wire w/o collision
+    assert line_media_dict[media["edge_touching"]] == 1  # Wire touching non wire
+    assert line_media_dict[media["end"]] == 2  # Wire extreme
 
 
-@mtln_skip
-def test_wire_x_long_collision_z(tmp_path):
+@pytest.mark.parametrize("wire_flavor", ["holland", "mtln"])
+def test_wire_x_long_collision_z(tmp_path, wire_flavor):
     input_filename = CASES_FOLDER + "observation/wire_x_long_collision_z.fdtd.json"
     solver = FDTD(
         input_filename=input_filename,
@@ -1536,6 +1555,7 @@ def test_wire_x_long_collision_z(tmp_path):
         run_in_folder=tmp_path,
         flags=["-mapvtk"],
     )
+    solver["general"]["wireFlavor"] = wire_flavor
     solver["general"]["numberOfSteps"] = 1
 
     solver.run()
@@ -1559,18 +1579,19 @@ def test_wire_x_long_collision_z(tmp_path):
     )
     assert len(face_media_dict) == 0
 
+    media = WIRE_MEDIA[wire_flavor]
     line_media_dict = createPropertyDictionary(
         vtk_map_filename, celltype=3, property="mediatype"
     )
     assert line_media_dict[0.5] == 2  # PEC line
-    assert line_media_dict[7] == 3  # Wire w/o collision
-    assert line_media_dict[8] == 1  # Wire touching non wire
-    assert line_media_dict[10] == 2  # Wire extreme
-    assert line_media_dict[21] == 2  # Wire extreme
+    assert line_media_dict[media["edge"]] == 3  # Wire w/o collision
+    assert line_media_dict[media["edge_touching"]] == 1  # Wire touching non wire
+    assert line_media_dict[media["end"]] == 2  # Wire extreme
+    assert line_media_dict[media["parallel"] + 1] == 2  # Wire extreme
 
 
-@mtln_skip
-def test_wire_y_collision_x(tmp_path):
+@pytest.mark.parametrize("wire_flavor", ["holland", "mtln"])
+def test_wire_y_collision_x(tmp_path, wire_flavor):
     input_filename = CASES_FOLDER + "observation/wire_y_collision_x.fdtd.json"
     solver = FDTD(
         input_filename=input_filename,
@@ -1578,6 +1599,7 @@ def test_wire_y_collision_x(tmp_path):
         run_in_folder=tmp_path,
         flags=["-mapvtk"],
     )
+    solver["general"]["wireFlavor"] = wire_flavor
     solver["general"]["numberOfSteps"] = 1
 
     solver.run()
@@ -1601,17 +1623,18 @@ def test_wire_y_collision_x(tmp_path):
     )
     assert len(face_media_dict) == 0
 
+    media = WIRE_MEDIA[wire_flavor]
     line_media_dict = createPropertyDictionary(
         vtk_map_filename, celltype=3, property="mediatype"
     )
     assert line_media_dict[0.5] == 2  # PEC line
-    assert line_media_dict[7] == 1  # Wire w/o collision
-    assert line_media_dict[8] == 1  # Wire touching non wire
-    assert line_media_dict[10] == 2  # Wire extreme
+    assert line_media_dict[media["edge"]] == 1  # Wire w/o collision
+    assert line_media_dict[media["edge_touching"]] == 1  # Wire touching non wire
+    assert line_media_dict[media["end"]] == 2  # Wire extreme
 
 
-@mtln_skip
-def test_wire_y_collision_z(tmp_path):
+@pytest.mark.parametrize("wire_flavor", ["holland", "mtln"])
+def test_wire_y_collision_z(tmp_path, wire_flavor):
     input_filename = CASES_FOLDER + "observation/wire_y_collision_z.fdtd.json"
     solver = FDTD(
         input_filename=input_filename,
@@ -1619,6 +1642,7 @@ def test_wire_y_collision_z(tmp_path):
         run_in_folder=tmp_path,
         flags=["-mapvtk"],
     )
+    solver["general"]["wireFlavor"] = wire_flavor
     solver["general"]["numberOfSteps"] = 1
 
     solver.run()
@@ -1642,17 +1666,18 @@ def test_wire_y_collision_z(tmp_path):
     )
     assert len(face_media_dict) == 0
 
+    media = WIRE_MEDIA[wire_flavor]
     line_media_dict = createPropertyDictionary(
         vtk_map_filename, celltype=3, property="mediatype"
     )
     assert line_media_dict[0.5] == 2  # PEC line
-    assert line_media_dict[7] == 1  # Wire w/o collision
-    assert line_media_dict[8] == 1  # Wire touching non wire
-    assert line_media_dict[10] == 2  # Wire extreme
+    assert line_media_dict[media["edge"]] == 1  # Wire w/o collision
+    assert line_media_dict[media["edge_touching"]] == 1  # Wire touching non wire
+    assert line_media_dict[media["end"]] == 2  # Wire extreme
 
 
-@mtln_skip
-def test_wire_z_collision_x(tmp_path):
+@pytest.mark.parametrize("wire_flavor", ["holland", "mtln"])
+def test_wire_z_collision_x(tmp_path, wire_flavor):
     input_filename = CASES_FOLDER + "observation/wire_z_collision_x.fdtd.json"
     solver = FDTD(
         input_filename=input_filename,
@@ -1660,6 +1685,7 @@ def test_wire_z_collision_x(tmp_path):
         run_in_folder=tmp_path,
         flags=["-mapvtk"],
     )
+    solver["general"]["wireFlavor"] = wire_flavor
     solver["general"]["numberOfSteps"] = 1
 
     solver.run()
@@ -1683,17 +1709,18 @@ def test_wire_z_collision_x(tmp_path):
     )
     assert len(face_media_dict) == 0
 
+    media = WIRE_MEDIA[wire_flavor]
     line_media_dict = createPropertyDictionary(
         vtk_map_filename, celltype=3, property="mediatype"
     )
     assert line_media_dict[0.5] == 2  # PEC line
-    assert line_media_dict[7] == 1  # Wire w/o collision
-    assert line_media_dict[8] == 1  # Wire touching non wire
-    assert line_media_dict[10] == 2  # Wire extreme
+    assert line_media_dict[media["edge"]] == 1  # Wire w/o collision
+    assert line_media_dict[media["edge_touching"]] == 1  # Wire touching non wire
+    assert line_media_dict[media["end"]] == 2  # Wire extreme
 
 
-@mtln_skip
-def test_wire_z_collision_y(tmp_path):
+@pytest.mark.parametrize("wire_flavor", ["holland", "mtln"])
+def test_wire_z_collision_y(tmp_path, wire_flavor):
     input_filename = CASES_FOLDER + "observation/wire_z_collision_y.fdtd.json"
     solver = FDTD(
         input_filename=input_filename,
@@ -1701,6 +1728,7 @@ def test_wire_z_collision_y(tmp_path):
         run_in_folder=tmp_path,
         flags=["-mapvtk"],
     )
+    solver["general"]["wireFlavor"] = wire_flavor
     solver["general"]["numberOfSteps"] = 1
 
     solver.run()
@@ -1724,13 +1752,14 @@ def test_wire_z_collision_y(tmp_path):
     )
     assert len(face_media_dict) == 0
 
+    media = WIRE_MEDIA[wire_flavor]
     line_media_dict = createPropertyDictionary(
         vtk_map_filename, celltype=3, property="mediatype"
     )
     assert line_media_dict[0.5] == 2  # PEC line
-    assert line_media_dict[7] == 1  # Wire w/o collision
-    assert line_media_dict[8] == 1  # Wire touching non wire
-    assert line_media_dict[10] == 2  # Wire extreme
+    assert line_media_dict[media["edge"]] == 1  # Wire w/o collision
+    assert line_media_dict[media["edge_touching"]] == 1  # Wire touching non wire
+    assert line_media_dict[media["end"]] == 2  # Wire extreme
 
 
 @no_mtln_skip

@@ -285,7 +285,8 @@ cmake --build --preset rls
 ```
 
 - The executables are written to `build-<preset>\bin\`, for example `build-rls\bin\semba-fdtd.exe`.
-- The presets that work on Windows are `rls`, `dbg`, `rls-nomtln`, `dbg-nomtln`, `rls-mpi` and `dbg-mpi`.
+- The presets that work on Windows are `rls`, `dbg`, `rls-mpi` and `dbg-mpi`.
+  `rls-nomtln` and `dbg-nomtln` also work but are deprecated: builds without MTLN are no longer supported.
   The `intel-*` presets are Linux only: they use `/opt/intel` paths and the `mpiifx` wrappers.
 - Add `--fresh` to the configure step when you change options in an existing build folder.
 

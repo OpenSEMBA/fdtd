@@ -73,11 +73,12 @@ This object must always be present and contains general information regarding th
 
 Additionally, it may contain the following optional entry:
 
-+ `<mtlnProblem>` : A boolean indicating whether the problem is a pure MTLN problem and will solved using only the MTLN solver. If it is not present, its default value is `false`
++ `[mtlnProblem]` : A boolean indicating whether the problem is a pure MTLN problem and will be solved using only the MTLN solver. Defaults to `false`. It needs `wireFlavor` `"mtln"`.
++ `[wireFlavor]` : A string naming the wire model: `"mtln"`, solved by the MTLN solver, or `"holland"` or `"transition"`, solved as Holland thin wires. Defaults to `"mtln"`. The `-wiresflavor` flag sets the same option. With any value other than `"mtln"`, the input must not use MTLN-only features: `mtlnProblem`, `shieldedMultiwire` and `unshieldedMultiwire` materials, `circuit` and `network` terminations, connector `transferImpedancesPerMeter`, or a `transferImpedancePerMeter` entry. Each of these is reported as an error and the run stops. Holland terminals support only open, short and series terminations. `"berenger"` and `"slanted"` are reserved for wire models that are not available yet and stop the run, as does any other value.
 + `<restartFlushMinutes>` : An integer number of minutes between restart checkpoints (`.fields` files), the same as `-flush <minutes>`. It must be at least 1; `0` or absence means no periodic checkpoint. Sub-minute intervals are not available. See [resuming a run](output.md#resuming-a-run).
 + `<additionalArguments>` : A string with flags. Keep in mind that flags passed by console have higher priority.
 
-When the same option is set in several places, the priority is: console flags, then `additionalArguments`, then `restartFlushMinutes`.
+When the same option is set in several places, the priority is: console flags, then `additionalArguments`, then the entries above, such as `restartFlushMinutes` or `wireFlavor`.
 
 **Example:**
 
@@ -438,8 +439,17 @@ The sheet containing the gap may be a `pec` material, an `isotropic` material ap
 
 ### `wire`
 
-A `wire`, or *thin wire*, represents an electrically conducting wire-like structure with a radius much smaller than the surrounding cell sizes. Materials of type `wire` can only be defined if the compilation flag for MTLN was OFF, i.e. `SEMBA_FDTD_ENABLE_MTLN = OFF`. Otherwise, the program execution will fail at runtime.
-These structures are solved by an algorithm similar to the one described in:
+A `wire`, or *thin wire*, represents an electrically conducting wire-like structure with a radius much smaller than the surrounding cell sizes. How `wire` materials are solved depends on `general.wireFlavor`. With `"mtln"`, the default, they are solved by the MTLN solver described in:
+
+```
+A. G. Bravo, L. M. D. Angulo, F. Silva, M. Quílez, K. Tekbaş and S. G. García,
+"Hybridization of Multiconductor Transmission Line Solver With Circuit Solver Ngspice
+to Treat Line Interconnections and Terminations,"
+IEEE Transactions on Electromagnetic Compatibility, vol. 67, no. 3, pp. 931-939, June 2025,
+doi: 10.1109/TEMC.2025.3560361.
+```
+
+With `"holland"` or `"transition"`, they are solved by an algorithm similar to the one described in:
 
 ```
 R. Holland and L. Simpson,
@@ -473,7 +483,7 @@ A `shieldedMultiwire`, models $N+1$ electrical wires inside a bundled. The volta
 
     Paul, C. R. (2007). Analysis of multiconductor transmission lines. John Wiley & Sons.
 
-`shieldedMultiwire` materials are assumed to be contained within an `unshieldedMultiwire` or another `shieldedMultiwire` which is the external domain and is used as voltage reference. Materials of type `shieldedMultiwire` and `unshieldedMultiwre` can only be defined if the compilation flag for MTLN was ON, i.e. `SEMBA_FDTD_ENABLE_MTLN = ON`. Otherwise, the program execution will fail at runtime.
+`shieldedMultiwire` materials are assumed to be contained within an `unshieldedMultiwire` or another `shieldedMultiwire` which is the external domain and is used as voltage reference. Materials of type `shieldedMultiwire` and `unshieldedMultiwire` need `general.wireFlavor` `"mtln"`, the default; with any other value they are reported as an error.
 They must contain the following entries:
 
 + `<inductancePerMeter>` and `<capacitancePerMeter>` which must be matrices with a size $N \times N$. If the number of wires is equal to $1$, this property must be a $1 \times 1$ matrix, e.g `[[1e-7]]`
